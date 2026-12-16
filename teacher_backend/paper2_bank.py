@@ -14,7 +14,7 @@ import handwriting_preview as handwriting
 API = '/api/paper2/'
 IMAGE = '/paper2/bank-image/'
 QUESTION_ID = re.compile(r'9702-20\d{2}-(?:FM|MJ|ON)-2[1-4]-Q\d{2}')
-IMAGE_FILE = re.compile(r'(?:qp|ms)-[1-9]\d{0,2}\.png')
+IMAGE_FILE = re.compile(r'(?:qp|ms|ms-row)-[1-9]\d{0,2}\.png')
 SEED = '9702-2025-MJ-24-Q01'
 MAX_REQUEST = 5 * (handwriting.MAX_IMAGE_BYTES * 4 // 3 + 128)
 MAX_TEXT_BYTES = 160 * 1024
@@ -54,6 +54,14 @@ CHEMISTRY_P4 = BankSpec(
     '/pages/chemistry-igcse-paper-4.html', 'Cambridge IGCSE Chemistry 0620 Theory (Extended)',
     'IGCSE Chemistry Paper 4', '0620', re.compile(r'0620-20\d{2}-(?:FM|MJ|ON)-4[1-3]-Q\d{2,}'),
     '/api/account/chemistry-p4-review/')
+ALEVEL_CHEMISTRY = (
+    BankSpec('9701-as-paper2', 'chemistry_9701_p2', '/api/chemistry-9701-p2/', '/chemistry/9701/p2/image/',
+             '/pages/chemistry-as-paper-2.html', 'Cambridge AS Chemistry 9701 Paper 2', 'AS Chemistry Paper 2',
+             '9701', re.compile(r'9701-20\d{2}-(?:FM|MJ|ON)-2[1-4]-Q\d{2,}'), '/api/account/chemistry-9701-p2-review/'),
+    BankSpec('9701-a2-paper4', 'chemistry_9701_p4', '/api/chemistry-9701-p4/', '/chemistry/9701/p4/image/',
+             '/pages/chemistry-a2-paper-4.html', 'Cambridge A Level Chemistry 9701 Paper 4', 'A2 Chemistry Paper 4',
+             '9701', re.compile(r'9701-20\d{2}-(?:FM|MJ|ON)-4[1-4]-Q\d{2,}'), '/api/account/chemistry-9701-p4-review/'),
+)
 ECONOMICS = (
     BankSpec('9708-as-paper2', 'economics_9708_p2', '/api/economics-p2/', '/economics/p2/image/',
              '/pages/economics-as-paper-2.html', 'Cambridge AS Economics 9708 Paper 2', 'AS Economics Paper 2',
@@ -77,7 +85,7 @@ MATHS = (
              '/api/account/maths-p3-review/', 'A2 Pure Mathematics 3 历年真题。归入 Topic 3.7 的旧卷向量题保留原 Paper 1 出处。'),
     MECHANICS,
 )
-EXTRA_WRITTEN_BANKS = (*MATHS, A2_PHYSICS_PAPER4, CHEMISTRY_P4, *ECONOMICS)
+EXTRA_WRITTEN_BANKS = (*MATHS, A2_PHYSICS_PAPER4, CHEMISTRY_P4, *ALEVEL_CHEMISTRY, *ECONOMICS)
 
 
 class Paper2Bank:
@@ -155,6 +163,7 @@ class Paper2Bank:
         for role in ('qp', 'ms'):
             pages = question.get(role + '_image_pages', question[role + '_pages'])
             question[role + '_images'] = [f'{self.spec.image}{qid}/{role}-{page}.png' for page in pages]
+        add_marking_row_links(question, self.spec.image)
         return question
 
     def image(self, path, *, review=False):
@@ -187,7 +196,14 @@ class Paper2Bank:
             question[role + '_images'] = [
                 f'{self.spec.review_api}image/{qid}/{role}-{page}.png' for page in question[role + '_pages']
             ]
+        add_marking_row_links(question, self.spec.review_api + 'image/')
         return question
+
+
+def add_marking_row_links(question, prefix):
+    for row in question.get('official_ms_rows', ()):
+        if 'files' in row:
+            row['images'] = [f'{prefix}{question["id"]}/{name}' for name in row.pop('files')]
 
 
 def open_bank(workspace, spec=PAPER2):
@@ -275,7 +291,8 @@ def grade_request(handler, query, *, bank=None, before=None, after=None, recogni
         providers = params.get('provider', [None])
         if providers not in ([None], [handwriting.PROVIDER_ID]):
             raise handwriting.GradeError(400, '本站已统一使用魔搭批改。请刷新题库页面后再试。')
-        if not text_mode and not on_paper and (recognize_only or question['grading_mode'] != 'score' or bank.spec == CHEMISTRY_P4
+        if not text_mode and not on_paper and (recognize_only or question['grading_mode'] != 'score'
+                             or bank.spec in (CHEMISTRY_P4, *ALEVEL_CHEMISTRY)
                              or 'answer_sheet_pages' in question):
             raise handwriting.GradeError(400, '这道题请使用原卷答题区提交。')
         if not handwriting.configured_key():
@@ -305,6 +322,12 @@ def grade_request(handler, query, *, bank=None, before=None, after=None, recogni
                     for page, url in zip(question.get('ms_image_pages', question['ms_pages']), question['ms_images'])
                     if page in required
                 ]
+            if bank.spec in ALEVEL_CHEMISTRY:
+                question['chemistry_row_images'] = {
+                    i: [(page, bank.image(f'{bank.spec.image}{question["id"]}/{filename}'))
+                        for page, filename in zip(part['rubric']['row_pages'], part['rubric']['row_files'], strict=True)]
+                    for i, part in enumerate(question['parts']) if part['rubric']['visual_reference_required']
+                }
             evaluation = grade_on_paper(question, sheets, pilot)
         elif pilot:
             if len(sheets) != 1 or sheets[0][0] != list(range(4)):
@@ -579,6 +602,7 @@ def score_transcripts(key, question, transcripts, *, visual_content=()):
     outcomes = []
     typed_answers = question.get('answer_mode') == 'text'
     chemistry_ms = question.get('chemistry_ms_images')
+    chemistry_rows = question.get('chemistry_row_images')
     visible_ms_pages = {page for page, image in (chemistry_ms or ()) if image}
     for index, part in enumerate(question['parts']):
         transcript = transcripts.get(index, '')
@@ -590,6 +614,10 @@ def score_transcripts(key, question, transcripts, *, visual_content=()):
         if (chemistry_ms is not None and index in transcripts and rubric.get('visual_reference_required')
                 and not set(rubric['ms_pdf_pages']).issubset(visible_ms_pages)):
             outcome.update(needs_review=True, feedback='本小问需要对照复核队列中的官方评分图。')
+        if chemistry_rows is not None and index in transcripts and rubric.get('visual_reference_required'):
+            available = {page for page, image in chemistry_rows.get(index, ()) if image}
+            if not set(rubric['ms_pdf_pages']).issubset(available):
+                outcome.update(needs_review=True, feedback='本小问需要对照完整的官方评分图。')
         outcomes.append(outcome)
     pending = [i for i in transcripts if not outcomes[i]['needs_review']]
     if pending:
@@ -637,7 +665,7 @@ def score_transcripts(key, question, transcripts, *, visual_content=()):
                     'a question without parts). When the matching official scoring row or mark allocation is '
                     'unclear, set needs_review true. Do not use rows for other questions or invent criteria.'
                 )
-        elif chemistry_ms is not None:
+        elif chemistry_ms is not None or chemistry_rows is not None:
             instructions += (
                 ' Read required chemical structures, equations and diagrams from the attached official scoring images. '
                 'Use only the scoring row for the requested question and part. Set needs_review true when the diagram '
@@ -650,13 +678,22 @@ def score_transcripts(key, question, transcripts, *, visual_content=()):
                     {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + b64encode(image).decode('ascii'),
                                                       'detail': 'high'}},
                 ))
+        if chemistry_rows is not None:
+            for index in pending:
+                for page, image in chemistry_rows.get(index, ()):
+                    if image:
+                        ms_content.extend((
+                            {'type': 'text', 'text': f'Official scoring row for part index {index}, PDF page {page}.'},
+                            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + b64encode(image).decode('ascii'),
+                                                              'detail': 'high'}},
+                        ))
         content = json.dumps({'question': question['text'], 'parts': rubric, 'requested_indices': pending,
                               'official_marking_rules': question.get('marking_rules', ())}, ensure_ascii=False)
         if visual_content and question.get('question_source_mode') == 'SOURCE_IMAGE':
             instructions += (' The official question and mark-scheme images are authoritative for mathematical '
                              'notation and diagrams. The extracted text may omit symbols. Read the images first '
                              'and mark only the blue handwriting. Request review for any unresolved ambiguity.')
-        elif visual_content and chemistry_ms is not None and any(
+        elif visual_content and (chemistry_ms is not None or chemistry_rows is not None) and any(
                 question['parts'][index]['rubric'].get('visual_reference_required') for index in pending):
             instructions += (' Inspect the blue handwritten structures and notation on the answer images before scoring.')
         elif not typed_answers and visual_content and any(

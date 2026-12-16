@@ -301,6 +301,7 @@
           figures(question.qp_images, question.qp_pages, pageLabel),
           element('h4', '官方评分标准原页'), element('p', question.ms_file, {class: 'p2-caption'}),
           figures(question.ms_images, question.ms_pages, '官方评分标准'));
+        appendMarkingRows(content, question.official_ms_rows);
         heading.scrollIntoView({block: 'nearest'});
       });
     }
@@ -555,12 +556,17 @@
     target.append(topicList, element('h3', '官方评分标准'),
       element('p', `${solution.ms_file} · 页 ${solution.ms_pages.join(', ')}`, {class: 'p2-caption'}),
       figures(solution.ms_images, solution.ms_image_pages ?? solution.ms_pages, '官方评分标准'));
-    for (const row of solution.official_ms_rows ?? []) {
+    appendMarkingRows(target, solution.official_ms_rows);
+    target.append(manualScore);
+  }
+
+  function appendMarkingRows(target, rows = []) {
+    for (const row of rows) {
       const part = element('section', '', {class: 'p2-official-row', lang: 'en'});
       part.append(element('h4', row.label), element('p', row.text));
+      if (row.images?.length) part.append(figures(row.images, row.pages, '评分条目'));
       target.append(part);
     }
-    target.append(manualScore);
   }
 
   function selfAssessment(question, updateMark, completeProgress) {
