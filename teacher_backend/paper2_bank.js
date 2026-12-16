@@ -480,7 +480,9 @@
           const ctx = paper.getContext('2d', {alpha: false});
           ctx.fillStyle = '#fff';
           ctx.fillRect(0, 0, paper.width, paper.height);
-          if (operation === 'grade' && image) ctx.drawImage(image, 0, 0, paper.width, Math.round(image.naturalHeight * scale));
+          if (operation === 'grade' && image && question.delivery_mode !== 'OFFICIAL_IMAGE') {
+            ctx.drawImage(image, 0, 0, paper.width, Math.round(image.naturalHeight * scale));
+          }
           ctx.drawImage(canvas, 0, 0, paper.width, paper.height);
           const png = paper.toDataURL('image/png').split(',')[1];
           if (png.length <= maxEncoded) return {page, png};
@@ -563,7 +565,8 @@
   function appendMarkingRows(target, rows = []) {
     for (const row of rows) {
       const part = element('section', '', {class: 'p2-official-row', lang: 'en'});
-      part.append(element('h4', row.label), element('p', row.text));
+      part.append(element('h4', row.label));
+      if (row.text) part.append(element('p', row.text));
       if (row.images?.length) part.append(figures(row.images, row.pages, '评分条目'));
       target.append(part);
     }

@@ -348,6 +348,8 @@ class ProductionHandler(preview.PreviewHandler):
                                     'chemistryPaper4': bool(self.server.written_ids.get(paper2_bank.CHEMISTRY_P4.bank_id)),
                                     'chemistry9701Paper2': bool(self.server.written_ids.get(paper2_bank.ALEVEL_CHEMISTRY[0].bank_id)),
                                     'chemistry9701Paper4': bool(self.server.written_ids.get(paper2_bank.ALEVEL_CHEMISTRY[1].bank_id)),
+                                    **{f'maths{spec.subject_code}Paper{spec.bank_id[-1]}': bool(self.server.written_ids.get(spec.bank_id))
+                                       for spec in paper2_bank.IGCSE_MATHS},
                                     'economicsPaper2': bool(self.server.written_ids.get(paper2_bank.ECONOMICS[0].bank_id)),
                                     'economicsPaper4': bool(self.server.written_ids.get(paper2_bank.ECONOMICS[1].bank_id)),
                                     'mathsPaper1': bool(self.server.written_ids.get('9709-paper1')),

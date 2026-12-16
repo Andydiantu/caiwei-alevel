@@ -535,7 +535,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         try:
             written = {bank.spec: bank for bank in self.written_banks()}
             for spec in (paper2_bank.PAPER4, *paper2_bank.EXTRA_WRITTEN_BANKS):
-                if path.startswith(spec.review_api):
+                if spec.review_api and path.startswith(spec.review_api):
                     return paper2_bank.review_response(self, path, request.query, spec, written.get(spec))
                 if spec in written and path.startswith((spec.api, spec.image)):
                     return paper2_bank.bank_response(self, path, request.query, written[spec])
