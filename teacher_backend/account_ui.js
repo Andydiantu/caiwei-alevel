@@ -72,6 +72,7 @@ function bindTeacherRankings(){
         '9709-paper1':'/pages/maths-as-paper-1.html',
         '9709-paper3':'/pages/maths-as-paper-3.html',
         '9709-paper4':'/pages/maths-as-paper-4.html',
+        '9709-paper5':'/pages/maths-as-paper-5.html',
       }[item.bank];
       link.href=writtenPage
         ? writtenPage+'?'+new URLSearchParams({question:item.questionId})

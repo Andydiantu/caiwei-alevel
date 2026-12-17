@@ -1,4 +1,4 @@
-"""Verify the 9709 handoff ZIPs and build the written Paper 1 and Paper 3 banks."""
+"""Verify 9709 handoffs and build the written Paper 1, 3 and 5 banks."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -24,13 +24,19 @@ RAW = Path('data/raw/Maths/9709')
 PREFIX = '9709-AS-2015-2026-'
 PAPER3_DATA = RAW / 'data/Paper 3'
 PAPER3_SOURCES = RAW / 'source/Pastpapers/Paper 3/9709-A2-2015-2026-sources.zip'
-QUESTION = re.compile(r'9709-(20\d{2})-(FM|MJ|ON)-(1[1235]|3[123])-Q(\d{2})')
+PAPER5_DATA = RAW / 'data/Paper 5/9709-AS-2020-2026-data.zip'
+PAPER5_SOURCES = RAW / 'source/Pastpapers/Paper 5/9709-AS-2020-2026-sources.zip'
+QUESTION = re.compile(r'9709-(20\d{2})-(FM|MJ|ON)-(1[1235]|3[123]|5[1235])-Q(\d{2})')
 CAPTURE_FIELD = {'qp': 'question_capture_paths', 'ms': 'mark_scheme_capture_paths'}
 
 
 def placement(question):
     state = question['delivery_status'], question['scope_status'], question['marking_status']
-    if str(question['paper_number']) == '3':
+    paper = str(question['paper_number'])
+    if paper == '5':
+        if state in {('READY', 'CURRENT', 'MATCHED'), ('NEEDS_REVIEW', 'CURRENT', 'NEEDS_REVIEW')}:
+            return 'p5', state[0]
+    elif paper == '3':
         if (state == ('READY', 'CURRENT', 'MATCHED')
                 or state[0] == 'NEEDS_REVIEW'
                 or (state[0] == 'EXCLUDED' and (question['duplicate_of'] or state[1] == 'LEGACY'))):
@@ -96,7 +102,7 @@ def rubric_parts(question):
         parent = parts.get(part['parent_part_id'])
         prompt = '\n'.join(text for text in (stem, parent['prompt_en'] if parent else '', part['prompt_en']) if text)
         label = part['label']
-        if parent and str(question['paper_number']) == '3':
+        if parent and str(question['paper_number']) in {'3', '5'}:
             label = parent['label'] + label
         result.append({'label': label or f'#{len(result) + 1}', 'part_id': part['part_id'],
                        'marks': maximum, 'prompt': prompt, 'rubric': official})
@@ -158,7 +164,8 @@ def restore_writing_space(image, capture, neighbours, source_page):
     return image, restored, needs_extra
 
 
-def save_captures(question, assets, captures, read_capture, target, db, private_pages, qp_pages, source_page, *, review):
+def save_captures(question, assets, captures, read_capture, target, db, private_pages, qp_pages, source_page, *,
+                  review, official_images=False):
     qid, source = question['question_id'], question['source']
     folder = target / ('review_captures' if review else 'bank_captures') / qid
     folder.mkdir(parents=True)
@@ -179,9 +186,15 @@ def save_captures(question, assets, captures, read_capture, target, db, private_
                 raise ValueError(f'Capture hash differs from the audit: {path}')
             neighbours = private_pages.get((aid, page), ()) if not review else ()
             if role == 'ms' and neighbours:
+                if official_images:
+                    raise ValueError(f'Official grading image includes a private scoring page: {path}')
                 changes['shared_ms_pages_withheld'] += 1
                 continue
-            if role == 'qp' and not review:
+            if role == 'qp' and not review and official_images:
+                if neighbours:
+                    raise ValueError(f'Official question image shares a private question page: {path}')
+                extra_pages.append(page)
+            elif role == 'qp' and not review:
                 _, top, _, bottom = capture['crop_box']
                 new_top, new_bottom = private_page_bounds(capture, neighbours)
                 trimmed = (new_top, new_bottom) != (top, bottom)
@@ -215,7 +228,7 @@ def save_captures(question, assets, captures, read_capture, target, db, private_
 
 
 def build_bank(target, questions, assets, topics, version, captures, issues, read_capture, private_pages, qp_pages,
-               source_page, source_zip, *, base=None):
+               source_page, source_zip, *, base=None, official_images=False):
     if base:
         copytree(base, target)
     else:
@@ -289,13 +302,19 @@ def build_bank(target, questions, assets, topics, version, captures, issues, rea
                                classification='CONFIRMED', issues=[])
                 if question.get('question_source_mode') == 'SOURCE_IMAGE':
                     payload['question_source_mode'] = 'SOURCE_IMAGE'
+                if official_images:
+                    payload['delivery_mode'] = 'OFFICIAL_IMAGE'
+                    for part in parts:
+                        rubric = part['rubric']
+                        part['rubric'] = {**rubric, 'row_files': [f'ms-{page}.png' for page in rubric['ms_pdf_pages']]}
                 db.execute('INSERT INTO bank_questions VALUES (?,?,?,?,?,?,?,?)',
                            (qid, paper, payload['number'], payload['marks'], primary, question['duplicate_of'] or qid,
                             question['marking_status'], packed(payload)))
                 db.executemany('INSERT INTO bank_question_topic_links VALUES (?,?,?)',
                                [(qid, entry['code'], entry['role']) for entry in payload['topics']])
             ms_images, extra_pages, changes = save_captures(
-                question, assets, captures, read_capture, target, db, private_pages, qp_pages, source_page, review=review)
+                question, assets, captures, read_capture, target, db, private_pages, qp_pages, source_page,
+                review=review, official_images=official_images)
             if not review:
                 payload['ms_image_pages'] = ms_images
                 payload['answer_space_pages'] = extra_pages
@@ -396,15 +415,100 @@ def import_paper3(workspace, output):
     return import_batch(workspace, output, read_handoff, workspace / PAPER3_SOURCES, paper3=True)
 
 
+def verify_paper5_bank(target, questions, captures):
+    with closing(sqlite3.connect((target / 'bank.sqlite').as_uri() + '?mode=ro', uri=True)) as db:
+        if db.execute('PRAGMA integrity_check').fetchone() != ('ok',) or db.execute('PRAGMA foreign_key_check').fetchone():
+            raise ValueError('Paper 5 SQLite integrity failure')
+        handoff = {qid: json.loads(raw) for qid, raw in db.execute('SELECT question_id,payload_json FROM handoff_questions')}
+        if handoff != questions:
+            raise ValueError('Stored Paper 5 handoff differs from the ZIP')
+        for table, capture_table, folder, status in (
+                ('bank_questions', 'captures', 'bank_captures', 'READY'),
+                ('review_questions', 'review_captures', 'review_captures', 'NEEDS_REVIEW')):
+            expected_ids = {qid for qid, question in questions.items() if question['delivery_status'] == status}
+            if {qid for qid, in db.execute(f'SELECT question_id FROM {table}')} != expected_ids:
+                raise ValueError(f'Paper 5 question membership differs in {table}')
+            rows = {(qid, name): checksum for qid, name, checksum in
+                    db.execute(f'SELECT question_id,filename,sha256 FROM {capture_table}')}
+            expected = {(r['question_id'], Path(name).name): r['sha256'] for name, r in captures.items()
+                        if r['question_id'] in expected_ids}
+            files = {(p.parent.name, p.name): digest(p) for p in (target / folder).glob('*/*.png')}
+            if rows != expected or files != expected:
+                raise ValueError(f'Paper 5 stored captures differ in {folder}')
+
+
+def import_paper5(workspace, output):
+    target = output / '9709_p5'
+    with ZipFile(workspace / PAPER5_DATA) as handoff, ZipFile(workspace / PAPER5_SOURCES) as sources:
+        manifest, audit, raw_questions, raw_topics = (json.loads(handoff.read(f'{name}.json')) for name in
+                                                       ('manifest', 'audit', 'questions', 'syllabus_topics'))
+        questions = indexed(raw_questions, 'question_id')
+        assets = indexed(manifest['assets'], 'asset_id')
+        topics = indexed(raw_topics, 'reference_code')
+        captures = indexed(audit['captures'], 'relative_path')
+        version, = manifest['syllabus_versions']
+        if (manifest['format_version'], manifest['subject'], manifest['bank_level']) != (
+                'cambridge-structured-handoff-v1', 'Mathematics', 'AS'):
+            raise ValueError('Unexpected Paper 5 handoff')
+        if Counter(placement(q) for q in questions.values()) != {('p5', 'READY'): 305, ('p5', 'NEEDS_REVIEW'): 1}:
+            raise ValueError('Paper 5 delivery statuses differ from the verified handoff')
+        if (sorted(r['relative_path'] for r in assets.values()) != sorted(i.filename for i in sources.infolist() if not i.is_dir())
+                or sorted(captures) != sorted(i.filename for i in handoff.infolist() if i.filename.endswith('.png'))
+                or set(captures) != {p for q in questions.values() for field in CAPTURE_FIELD.values() for p in q[field]}):
+            raise ValueError('The source and capture manifests differ from the archives')
+        for row in assets.values():
+            content = sources.read(row['relative_path'])
+            with pypdfium2.PdfDocument(content) as pdf:
+                if row['sha256'] != sha256(content).hexdigest() or row['page_count'] != len(pdf):
+                    raise ValueError(f'Official source differs from its manifest: {row["relative_path"]}')
+        papers = defaultdict(Counter)
+        for q in questions.values():
+            papers[q['question_id'].rsplit('-Q', 1)[0]].update(questions=1, marks=q['marks_total'])
+        if len(papers) != 46 or any(paper['marks'] != 50 for paper in papers.values()):
+            raise ValueError('Paper 5 requires 46 complete 50-mark exams')
+        coverage = {f"9709-{r['exam_year']}-{r['session_code']}-{r['component_code']}": r for r in audit['coverage']}
+        if len(coverage) != len(audit['coverage']) or set(coverage) != set(papers):
+            raise ValueError('Paper 5 exams differ from the audit coverage')
+        for paper, row in coverage.items():
+            if row['pair_status'] != 'PAIRED' or papers[paper]['questions'] != row['recorded_question_count']:
+                raise ValueError(f'Paper 5 coverage differs: {paper}')
+        private_pages = defaultdict(list)
+        issues = defaultdict(list)
+        for row in captures.values():
+            if questions[row['question_id']]['delivery_status'] == 'NEEDS_REVIEW':
+                private_pages[row['source_asset_id'], row['source_pdf_page']].append(row)
+        for issue in audit['issues']:
+            issues[issue['question_id']].append(issue)
+        receipt = {'handoff_sha256': digest(workspace / PAPER5_DATA), 'source_sha256': digest(workspace / PAPER5_SOURCES),
+                   'syllabus': version['syllabus_version_id'], 'papers': len(papers), 'source_assets': len(assets),
+                   'captures': len(captures), 'ready': 305, 'teacher_review': 1}
+        if target.exists():
+            verify_paper5_bank(target, questions, captures)
+            if json.loads((target / 'import_report.json').read_bytes()) != receipt:
+                raise ValueError('Paper 5 bank already exists with a different import receipt')
+            return {**receipt, 'already_imported': len(questions)}
+        output.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=output, prefix='maths-p5-') as temporary:
+            staging = Path(temporary) / target.name
+            build_bank(staging, questions.values(), assets, topics, version, captures, issues, handoff.read,
+                       private_pages, None, None, PAPER5_SOURCES.as_posix(), official_images=True)
+            verify_paper5_bank(staging, questions, captures)
+            (staging / 'import_report.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+            staging.rename(target)
+        return receipt
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path, default=Path.cwd())
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--paper3-update', action='store_true', help='merge the A2 handoff into a copy of the current Paper 3 bank')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--paper3-update', action='store_true', help='merge the A2 handoff into a copy of the current Paper 3 bank')
+    selection.add_argument('--paper5', action='store_true', help='import the Probability and Statistics 1 handoff')
     args = parser.parse_args()
     if args.paper3_update and args.output is None:
         parser.error('--paper3-update requires a separate --output directory')
     root = args.workspace.resolve()
     output = args.output or root / 'data/working/pilots'
-    importer = import_paper3 if args.paper3_update else import_banks
+    importer = import_paper5 if args.paper5 else import_paper3 if args.paper3_update else import_banks
     print(json.dumps(importer(root, output), indent=2))

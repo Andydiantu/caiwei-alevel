@@ -356,6 +356,7 @@ class ProductionHandler(preview.PreviewHandler):
                                     'mathsPaper1': bool(self.server.written_ids.get('9709-paper1')),
                                     'mathsPaper3': bool(self.server.written_ids.get('9709-paper3')),
                                     'mathsPaper4': bool(self.server.written_ids.get('9709-paper4')),
+                                    'mathsPaper5': bool(self.server.written_ids.get('9709-paper5')),
                                     'grading': bool(handwriting.configured_key()),
                                     'gradingModel': handwriting.MODELSCOPE.model})
         for bank in self.server.written_banks:

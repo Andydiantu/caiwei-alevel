@@ -87,6 +87,10 @@ MATHS = (
              'Cambridge A Level Mathematics 9709 Pure Mathematics 3', 'Pure Mathematics 3', '9709', MATHS_P3_ID,
              '/api/account/maths-p3-review/', 'A2 Pure Mathematics 3 历年真题。归入 Topic 3.7 的旧卷向量题保留原 Paper 1 出处。'),
     MECHANICS,
+    BankSpec('9709-paper5', '9709_p5', '/api/maths-p5/', '/maths/p5/image/', '/pages/maths-as-paper-5.html',
+             'Cambridge Mathematics 9709 Probability & Statistics 1', 'Probability & Statistics 1', '9709',
+             re.compile(r'9709-20\d{2}-(?:FM|MJ|ON)-5[1235]-Q\d{2}'), '/api/account/maths-p5-review/',
+             '按考点练习 Probability & Statistics 1 历年真题。'),
 )
 FURTHER_MATHS = tuple(
     BankSpec(f'9231-paper{n}', f'9231_p{n}', f'/api/maths-9231-p{n}/', f'/maths/9231/p{n}/image/',
