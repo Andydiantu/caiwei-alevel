@@ -69,6 +69,9 @@ ECONOMICS = (
     BankSpec('9708-a2-paper4', 'economics_9708_p4', '/api/economics-p4/', '/economics/p4/image/',
              '/pages/economics-a2-paper-4.html', 'Cambridge A Level Economics 9708 Paper 4', 'A2 Economics Paper 4',
              '9708', re.compile(r'9708-20\d{2}-(?:FM|MJ|ON)-4[1-4]-Q\d{2,}'), '/api/account/economics-p4-review/'),
+    BankSpec('0455-paper2', 'economics_0455_p2', '/api/economics-0455-p2/', '/economics/0455/p2/image/',
+             '/pages/economics-igcse-paper-2.html', 'Cambridge IGCSE Economics 0455 Paper 2', 'IGCSE Economics Paper 2',
+             '0455', re.compile(r'0455-20\d{2}-(?:FM|MJ|ON)-2[123]-Q\d{2}'), '/api/account/economics-0455-p2-review/'),
 )
 MATHS_P1_ID = re.compile(r'9709-20\d{2}-(?:FM|MJ|ON)-1[1235]-Q\d{2}')
 MATHS_P3_ID = re.compile(r'9709-20\d{2}-(?:FM|MJ|ON)-(?:1[1235]|3[123])-Q\d{2}')

@@ -352,6 +352,7 @@ class ProductionHandler(preview.PreviewHandler):
                                        for spec in (*paper2_bank.IGCSE_MATHS, *paper2_bank.FURTHER_MATHS)},
                                     'economicsPaper2': bool(self.server.written_ids.get(paper2_bank.ECONOMICS[0].bank_id)),
                                     'economicsPaper4': bool(self.server.written_ids.get(paper2_bank.ECONOMICS[1].bank_id)),
+                                    'economicsIGCSEPaper2': bool(self.server.written_ids.get('0455-paper2')),
                                     'mathsPaper1': bool(self.server.written_ids.get('9709-paper1')),
                                     'mathsPaper3': bool(self.server.written_ids.get('9709-paper3')),
                                     'mathsPaper4': bool(self.server.written_ids.get('9709-paper4')),
