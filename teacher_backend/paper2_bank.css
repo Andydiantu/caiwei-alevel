@@ -12,6 +12,9 @@
 .p2-figures img, .p2-solution img { display: block; width: 100%; height: auto; margin: .7rem 0 1rem; border: 1px solid #c1cec3; border-radius: .35rem; background: #fff; }
 .p2-worksheet { max-width: 880px; margin: 0 auto 1.25rem; }
 .p2-paper-tools { position: sticky; z-index: 3; top: var(--p2-tools-top, 0px); padding: .5rem 0; background: #fafaf7; }
+.p2-tool-size { display: inline-flex; align-items: center; gap: .4rem; }
+.p2-tool-size[hidden] { display: none; }
+.p2-tool-size input { width: 7rem; accent-color: #3c6551; }
 .p2-paper-tools button[aria-pressed="true"] { border-color: #3c6551; background: #deeae1; }
 .p2-paper-viewport { overflow-x: auto; }
 .p2-paper-pages { width: 100%; }

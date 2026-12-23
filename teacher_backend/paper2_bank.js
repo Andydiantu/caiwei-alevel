@@ -315,6 +315,18 @@
     });
   }
 
+  // Diameters in thousandths of the page width, kept between visits.
+  const toolSizes = {
+    ink: {label: '笔迹粗细', min: 1, max: 15, step: .5, value: 4},
+    erase: {label: '橡皮大小', min: 8, max: 90, step: 1, value: 23}
+  };
+  for (const [name, size] of Object.entries(toolSizes)) {
+    try {
+      const saved = Number(localStorage.getItem(`caiwei-worksheet-${name}`));
+      if (saved >= size.min && saved <= size.max) size.value = saved;
+    } catch {}
+  }
+
   function createWorksheet(question, draft) {
     const answerSheets = question.answer_sheet_pages;
     const pageLabel = answerSheets ? '答题纸' : question.qp_page_label || '原卷';
@@ -327,11 +339,11 @@
     let tool = matchMedia('(pointer: coarse)').matches ? 'browse' : 'ink';
     let active = null;
 
-    function draw(board, mode, from, to) {
+    function draw(board, stroke, from, to) {
       const {canvas, ctx} = board;
-      ctx.globalCompositeOperation = mode === 'erase' ? 'destination-out' : 'source-over';
+      ctx.globalCompositeOperation = stroke.tool === 'erase' ? 'destination-out' : 'source-over';
       ctx.strokeStyle = '#1955ce';
-      ctx.lineWidth = canvas.width * (mode === 'erase' ? .023 : .004);
+      ctx.lineWidth = canvas.width * stroke.size / 1000;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(from.x * canvas.width, from.y * canvas.height);
@@ -349,7 +361,7 @@
           board.ctx.clearRect(0, 0, board.canvas.width, board.canvas.height);
           continue;
         }
-        stroke.points.forEach((point, i) => draw(board, stroke.tool, stroke.points[i-1] || point, point));
+        stroke.points.forEach((point, i) => draw(board, stroke, stroke.points[i-1] || point, point));
       }
     }
 
@@ -363,7 +375,19 @@
       tool = value;
       pages.dataset.tool = value;
       for (const [mode, control] of modes) control.setAttribute('aria-pressed', String(mode === value));
+      const size = toolSizes[value];
+      sizeLabel.hidden = !size;
+      if (!size) return;
+      Object.assign(slider, {min: size.min, max: size.max, step: size.step, value: size.value});
+      slider.setAttribute('aria-label', size.label);
     }
+    const sizeLabel = element('label', '粗细 ', {class: 'p2-tool-size'});
+    const slider = element('input', '', {type: 'range'});
+    slider.addEventListener('input', () => {
+      toolSizes[tool].value = Number(slider.value);
+      try { localStorage.setItem(`caiwei-worksheet-${tool}`, slider.value); } catch {}
+    });
+    sizeLabel.append(slider);
     for (const [value, label] of [['ink','书写'],['erase','橡皮'],['browse','浏览']]) {
       const control = button(label, () => selectTool(value));
       modes.set(value, control);
@@ -378,7 +402,7 @@
     }
     zoom.addEventListener('change', () => { pages.style.width = zoom.value + '%'; });
     zoomLabel.append(zoom);
-    toolbar.append(undo, zoomLabel);
+    toolbar.append(sizeLabel, undo, zoomLabel);
     viewport.append(pages);
     section.append(toolbar, viewport);
 
@@ -421,11 +445,11 @@
         if (!board.ready || active || tool === 'browse' || event.button !== 0) return;
         event.preventDefault();
         const point = position(event);
-        const stroke = {page, tool, points: [point]};
+        const stroke = {page, tool, size: toolSizes[tool].value, points: [point]};
         active = {pointer: event.pointerId, stroke};
         canvas.setPointerCapture(event.pointerId);
         history.push(stroke);
-        draw(board, tool, point, point);
+        draw(board, stroke, point, point);
         undo.disabled = false;
       });
       canvas.addEventListener('pointermove', event => {
@@ -434,7 +458,7 @@
         const samples = event.getCoalescedEvents?.() || [];
         for (const sample of samples.length ? samples : [event]) {
           const point = position(sample);
-          draw(board, stroke.tool, stroke.points.at(-1), point);
+          draw(board, stroke, stroke.points.at(-1), point);
           stroke.points.push(point);
         }
       });
