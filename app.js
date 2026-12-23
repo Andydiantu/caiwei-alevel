@@ -2555,20 +2555,78 @@ function openOfflineBank(bank,replace=false){
   else location.assign(next.href);
 }
 
-async function offlineFigureSrc(id){
+async function offlineFigureSrc(id,questionId){
   const reviewFigure=offlineBank.review_figures[id]&&practiceTools.testMode()&&state.view==='classification'
         ?offlineBank.review_figures[id]:null;
       const encoded=reviewFigure||(await loadChapter(offlineBank.figure_chapters[id])).figures[id];
   if(!encoded)throw new Error('题目缺少图形');
-  if(offlineData.figure_encoding!=='gzip+base64')return encoded;
+  if(offlineData.figure_encoding!=='gzip+base64')return {src:encoded,points:null};
   const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
   const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  const svg=await new Response(stream).text();
-  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+  const svg=cropFigure(await new Response(stream).text(),id);
+  return {src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),points:figurePoints(svg,questionId)};
 }
 
-function loadOfflineFigure(image,id){
-  image.offlineReady=offlineFigureSrc(id).then(src=>{image.src=src;},()=>{
+// These crops include blank answer space or the page footer rule below the figure.
+// Each value is the share of the height that holds the question.
+const trimmedFigures={
+  'as9702t11source131-v1':0.383,
+  'as9702t11source151-v1':0.6165,
+  'ch97012026fm12q21p08region1-v1':0.6164,
+  'ch97012026mj13q38p14region2-v1':0.6147,
+  'ch97012026mj11q40p16region2-v1':0.398,
+  'ch97012026mj12q40p15region2-v1':0.355,
+  'ch97012026fm12q06p03region1-v1':0.8024,
+  'ch97012026mj14q15p06region2-v1':0.764,
+  'ch06202026mj23q33panel1-v1':0.7953,
+  'ch06202023on21q37panel1-v1':0.4583,
+  'ch06202016on21q40panel2-v1':0.4362,
+  'ch06202017fm22q40panel1-v1':0.2598,
+  'ch06202018on22q40panel2-v1':0.4109,
+  'ch06202020mj21q40panel1-v1':0.1786,
+  'ch06202020on21q40panel2-v1':0.172,
+  'ch06202021on23q40panel2-v1':0.4374,
+  'ch06202022mj22q40panel1-v1':0.3824,
+  'ch06202026mj22q37panel1-v1':0.6069,
+  'ch06202023mj22q40panel1-v1':0.0374,
+};
+// These three captured a whole exam page. Each value is the viewBox of the actual figure.
+const croppedFigures={
+  'as97082025mj14q03fig1-v1':'64 346.5 305 153',
+  'as97082025mj14q07fig1-v1':'193.3 385 205.8 172',
+  'as97082025mj14q08fig1-v1':'64 131.5 325 147',
+};
+function cropFigure(svg,id){
+  const share=trimmedFigures[id],crop=croppedFigures[id];
+  if(!share&&!crop)return svg;
+  return svg.replace(/<svg\b[^>]*>/,root=>root.replace(/\s(?:width|height)="[^"]*"/g,'')
+    .replace(/\bviewBox="([^"]*)"/,(_,box)=>{
+      const [x,y,width,height]=box.trim().split(/[\s,]+/).map(Number);
+      return `viewBox="${crop||[x,y,width,height*share].join(' ')}"`;
+    }));
+}
+
+// Redrawn figures use PDF points. Figures traced from page renders use pixels at a fixed
+// resolution per bank. Both convert to the width printed on the original paper.
+const tracedPixelsPerPoint={'0455':250/72,'0620':3,'9701-as':120/72,'9702-as':2.5};
+// These papers were rendered at another resolution, or came from PDFs enlarged from A4 to A3.
+const tracedPaperPixels={'9701-2015-ON-12':2.4,'9708-2025-MJ-14':2.4};
+const enlargedPapers=new Set(['0625-2017-MJ-23','9708-2017-MJ-32']);
+function figurePoints(svg,questionId){
+  const root=svg.match(/<svg\b[^>]*>/)?.[0]||'';
+  const width=Number(root.match(/\bviewBox="([^"]*)"/)?.[1].trim().split(/[\s,]+/)[2]);
+  if(!(width>0))return null;
+  const paper=questionId.split('-').slice(0,4).join('-');
+  if(!/<image\s|h\d+v1[hH]/.test(svg))return enlargedPapers.has(paper)?width/Math.SQRT2:width;
+  const scale=tracedPaperPixels[paper]||tracedPixelsPerPoint[pageBank];
+  return scale?width/scale:null;
+}
+
+function loadOfflineFigure(image,id,questionId,canvas){
+  image.offlineReady=offlineFigureSrc(id,questionId).then(({src,points})=>{
+    if(points)canvas.style.setProperty('--figure-points',points.toFixed(2));
+    image.src=src;
+  },()=>{
     image.dispatchEvent(new Event('error'));
   });
 }
@@ -3076,31 +3134,37 @@ function choiceButton(label,onChoose){
   button.dataset.choice=label;button.setAttribute('aria-pressed','false');
   button.addEventListener('click',()=>onChoose(label));return button;
 }
-function appendBlocks(target,blocks,figureOptions,onChoose){
+function appendBlocks(target,blocks,questionId,figureOptions,onChoose){
   for(const block of blocks){
     if(block.type==='paragraph'){const p=document.createElement('p');appendRuns(p,block.runs);target.append(p);}
     else if(block.type==='list'){const ul=document.createElement(block.ordered?'ol':'ul');for(const item of block.items){const li=document.createElement('li');appendRuns(li,item);ul.append(li);}target.append(ul);}
     else if(block.type==='table')target.append(contentTable(block.headers,block.rows));
     else if(block.type==='figure'){
-      const figure=document.createElement('figure');const img=document.createElement('img');loadOfflineFigure(img,block.figure_id);img.alt=block.alt;
+      const figure=document.createElement('figure');const img=document.createElement('img');img.alt=block.alt;
       img.addEventListener('error',()=>{const note=document.createElement('p');note.textContent='图形暂时无法显示，请刷新页面重试。';figure.replaceChildren(note);});
       const caption=document.createElement('figcaption');caption.textContent=block.source_detail?'原卷局部图':(block.source_layout?'原卷矢量排版':'矢量重绘 · 可与原卷对照');
-      const canvas=document.createElement('div');canvas.className='figure-canvas';canvas.append(img);
+      const canvas=document.createElement('div');canvas.className='figure-canvas';canvas.append(img);loadOfflineFigure(img,block.figure_id,questionId,canvas);
       const options=figureOptions?.[block.figure_id];
       if(options){
+        // Answer buttons are 24px wide at minWidth. Narrower figures shrink them so rows never overlap.
         canvas.style.setProperty('--figure-min-width',options.minWidth+'px');
+        canvas.style.setProperty('--figure-choice-size',(2400/options.minWidth).toFixed(2)+'%');
         for(const [label,x,y] of options.points){
           const button=choiceButton(label,onChoose);
           button.classList.add('figure-choice');button.textContent=label;
-          button.style.left=x+'%';button.style.top=y+'%';canvas.append(button);
+          button.style.left=x+'%';button.style.top=y/(trimmedFigures[block.figure_id]||1)+'%';canvas.append(button);
         }
         const viewport=document.createElement('div');viewport.className='figure-viewport';viewport.append(canvas);
-        if(options.minWidth>230){
-          viewport.tabIndex=0;viewport.setAttribute('aria-label','图形选项区域');
-          const hint=document.createElement('span');
-          hint.className=options.minWidth>560?'figure-swipe always':'figure-swipe';
-          hint.textContent=' · 图形较宽时可左右滑动查看选项';caption.append(hint);
-        }
+        const hint=document.createElement('span');
+        hint.hidden=true;hint.textContent=' · 图形较宽，可左右滑动查看选项';caption.append(hint);
+        const watch=new ResizeObserver(()=>{
+          const scrolls=viewport.scrollWidth>viewport.clientWidth+1;
+          hint.hidden=!scrolls;
+          viewport.tabIndex=scrolls?0:-1;
+          if(scrolls)viewport.setAttribute('aria-label','图形选项区域');
+          else viewport.removeAttribute('aria-label');
+        });
+        watch.observe(viewport);watch.observe(canvas);
         figure.append(viewport);
       }else{
         figure.append(canvas);
@@ -3111,7 +3175,7 @@ function appendBlocks(target,blocks,figureOptions,onChoose){
 }
 function renderQuestionContent(article,body,questionId,onChoose=null){
   const figureOptions=onChoose&&body.choices_in_figure?(body.figure_choice_layout||figureChoiceAnchors[questionId]):null;
-  appendBlocks(article,body.blocks,figureOptions,onChoose);
+  appendBlocks(article,body.blocks,questionId,figureOptions,onChoose);
   if(!body.choices_in_figure&&body.choice_headers.length)article.append(contentTable(body.choice_headers,body.choices,true,body.choice_header_groups||[],Boolean(onChoose),onChoose));
   else if(!body.choices_in_figure){
     const list=document.createElement('ul');list.className='electronic-choices';
@@ -3124,7 +3188,7 @@ function renderQuestionContent(article,body,questionId,onChoose=null){
       option.append(letter,wording);li.append(option);
       if(choice.blocks?.length){
         li.classList.add('illustrated-choice');
-        appendBlocks(li,choice.blocks,null,null);
+        appendBlocks(li,choice.blocks,questionId,null,null);
         if(onChoose)li.addEventListener('click',event=>{
           if(!option.contains(event.target)&&!option.disabled&&!window.getSelection()?.toString())option.click();
         });
@@ -3133,7 +3197,7 @@ function renderQuestionContent(article,body,questionId,onChoose=null){
     }
     article.append(list);
   }
-  appendBlocks(article,body.after_choices||[],figureOptions,onChoose);
+  appendBlocks(article,body.after_choices||[],questionId,figureOptions,onChoose);
 }
 function renderElectronic(body){
   const article=$('electronic-question');article.replaceChildren();
