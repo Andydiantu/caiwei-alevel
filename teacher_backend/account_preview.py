@@ -567,7 +567,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         asset = self.server.assets.get(path)
         if asset:
             return self.send_body(200, *asset)
-        if path not in ('/questions.js', '/style.css') and not (
+        if path not in ('/questions.js', '/home.js', '/style.css') and not (
                 CHAPTER_ASSET.fullmatch(path) or PAGE_ASSET.fullmatch(path)):
             return self.send_error(404)
         if not (self.server.site / path[1:]).resolve().is_relative_to(self.server.site):
