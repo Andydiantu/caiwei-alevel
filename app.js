@@ -2577,6 +2577,197 @@ const chapterCache = new Map();
 const chapterRequests = new Map();
 const chaptersHeldInMemory = 6;
 
+// 数据包里个别题目的文字、公式或表格在录入时受损。修正单独存放在 data/corrections，
+// 每条修正都带有原文；题库更新后原文对不上时自动跳过。
+const correctionFiles = {
+  '0455':'0455', '0620':'0620', '0625':'0625', '9701-as':'9701as', '9702-as':'9702as', '9708-as':'9708as',
+};
+const correctionVersion = '1';
+let correctionRequest = null;
+
+function loadCorrections() {
+  const name = correctionFiles[pageBank];
+  if (!name) return Promise.resolve({});
+  correctionRequest ??= fetch(new URL(`./data/corrections/${name}.v${correctionVersion}.json`, document.baseURI))
+    .then(response => {
+      if (!response.ok) throw new Error('修正文件暂时无法读取。');
+      return response.json();
+    })
+    .catch(() => {
+      correctionRequest = null;
+      return {};
+    });
+  return correctionRequest;
+}
+
+const mathPlaceholder = '\uFFFC';
+const isText = run => Object.hasOwn(run, 'text');
+const plainText = runs => runs.map(run => isText(run) ? run.text : mathPlaceholder).join('');
+const asRuns = value => typeof value === 'string' ? [{text: value}] : value;
+
+function replaceInRuns(runs, from, to) {
+  const start = plainText(runs).indexOf(from);
+  if (start < 0) return null;
+  const end = start + from.length;
+  const before = [];
+  const after = [];
+  let position = 0;
+  for (const run of runs) {
+    if (isText(run)) {
+      before.push({text: run.text.slice(0, Math.max(0, start - position))});
+      after.push({text: run.text.slice(Math.max(0, end - position))});
+      position += run.text.length;
+    } else {
+      if (position < start) before.push(run);
+      else if (position >= end) after.push(run);
+      position += 1;
+    }
+  }
+  return [...before, ...asRuns(to), ...after].filter(run => !isText(run) || run.text);
+}
+
+function splitParagraph(runs) {
+  const paragraphs = [[]];
+  for (const run of runs) {
+    if (!isText(run)) {
+      paragraphs.at(-1).push(run);
+      continue;
+    }
+    for (const [index, text] of run.text.split('\n').entries()) {
+      if (index) paragraphs.push([]);
+      if (text) paragraphs.at(-1).push({text});
+    }
+  }
+  return paragraphs.filter(item => plainText(item).trim()).map(item => ({type: 'paragraph', runs: item}));
+}
+
+function asBlock(value) {
+  if (!value.headers) return {type: 'paragraph', runs: asRuns(value)};
+  return {type: 'table', headers: value.headers.map(asRuns), rows: value.rows.map(row => row.map(asRuns))};
+}
+
+function correctQuestion(body, fix) {
+  const dropped = body.blocks.filter(block => block.type === 'figure')
+    .filter((_, index) => fix.dropFigures?.includes(index));
+  let blocks = body.blocks.filter(block => !dropped.includes(block));
+  for (const [from, to] of fix.paragraphs || []) {
+    const index = blocks.findIndex((_, start) => from.every((text, offset) => {
+      const block = blocks[start + offset];
+      return block?.type === 'paragraph' && plainText(block.runs).trim() === text;
+    }));
+    if (index < 0) return;
+    blocks.splice(index, from.length, ...to.map(asBlock));
+  }
+  for (const [from, to] of fix.text || []) {
+    const index = blocks.findIndex(block => block.type === 'paragraph' && plainText(block.runs).includes(from));
+    if (index < 0) return;
+    const [lead] = plainText(blocks[index].runs).split(from);
+    blocks.splice(index, 1, ...splitParagraph(replaceInRuns(blocks[index].runs, from, to)));
+    // 被题干文字夹在中间的图，移回它原来的位置
+    const figures = blocks.filter(block => block.type === 'figure');
+    if (to === '\n' && figures.length === 1) {
+      const next = index + (lead.trim() ? 1 : 0);
+      const anchor = blocks[next];
+      blocks = blocks.filter(block => block.type !== 'figure');
+      blocks.splice(anchor && anchor.type !== 'figure' ? blocks.indexOf(anchor) : blocks.length, 0, figures[0]);
+    }
+  }
+  if (fix.key) blocks.push({type: 'paragraph', runs: [{text: fix.key}]});
+  body.blocks = blocks;
+  if (fix.headers) body.choice_headers = fix.headers.map(asRuns);
+  if (fix.groups) body.choice_header_groups = fix.groups.map(([label, span]) => ({span, runs: asRuns(label)}));
+  for (const [index, choice] of body.choices.entries()) {
+    if (fix.rows) choice.cells = fix.rows[index].map(asRuns);
+    if (fix.choices?.[index]) choice.cells = [asRuns(fix.choices[index])];
+  }
+  const cells = new Map(fix.cells || []);
+  if (cells.size) {
+    const correct = runs => {
+      const text = plainText(runs).trim();
+      return cells.has(text) ? asRuns(cells.get(text)) : runs;
+    };
+    body.choice_headers = body.choice_headers.map(correct);
+    for (const choice of body.choices) choice.cells = choice.cells.map(correct);
+  }
+}
+
+const unitPrefix = /(^|[\s/(×])(c|d|k|m|µ|di)$/;
+const negativePower = tree => tree?.tag === 'msup' && /^\s*[−–-]\s*\d/.test(mathText(tree.children[1]));
+const mathText = tree => tree.children.map(child => typeof child === 'string' ? child : mathText(child)).join('');
+
+function tidyRuns(runs) {
+  const tidy = [];
+  for (const run of runs) {
+    if (isText(run) && tidy.length && isText(tidy.at(-1))) tidy.at(-1).text += run.text;
+    else tidy.push({...run});
+  }
+  for (const [index, run] of tidy.entries()) {
+    if (!isText(run)) continue;
+    run.text = run.text
+      .replace(/ ?’ s\b/g, '’s').replace(/s ’(?=\s)/g, 's’')
+      .replace(/([\p{L}\p{N}’)\]%°])\s+([.,;?])(?=\s|$)/gu, '$1$2');
+    if (index && !isText(tidy[index - 1])) run.text = run.text.replace(/^\s+(?=[.,;?](?:\s|$))/, '');
+    // “c”“m⁻¹”被拆在公式内外时，合成一个完整的单位
+    const next = tidy[index + 1];
+    const prefix = next && negativePower(next.math) && run.text.match(unitPrefix)?.[2];
+    if (prefix) {
+      const [base, power] = next.math.children;
+      run.text = run.text.slice(0, -prefix.length);
+      next.math = {tag: 'msup', children: [{tag: 'mtext', children: [prefix + mathText(base)]}, power]};
+    }
+  }
+  return tidy.filter(run => !isText(run) || run.text);
+}
+
+// 原卷中一句话换行后被录成两段时，接回同一段
+function continuesParagraph(previous, next) {
+  const above = plainText(previous).trimEnd();
+  const below = plainText(next).trimStart();
+  if (/[.?!:;…]["”’)]?$/.test(above) || /^(?:[•●○–-]|\(?\d\)?\s|student \d)/i.test(below)) return false;
+  if (/\b(?:equations?|expression|formula|as|by|where)$/.test(above) && /=|^\uFFFC\W*$/.test(below)) return false;
+  if (/^[a-z]/.test(below)) return above.length >= 60 && !/^\S{1,3} [=→]/.test(below);
+  if (above.length < 75) return false;
+  if (/^(?:\uFFFC|\(|\d)/.test(below)) return true;
+  return /^[A-Z]/.test(below) && !/^(?:Which|What|How|Why|When|Where|Who|The|Students?|Only|In|If|A|An|[A-Z] [‘“=])\b/.test(below);
+}
+
+function mergeParagraphs(blocks) {
+  const merged = [];
+  for (const block of blocks) {
+    const previous = merged.at(-1);
+    if (block.type === 'paragraph' && previous?.type === 'paragraph' && continuesParagraph(previous.runs, block.runs)) {
+      const hyphenated = /\p{Ll}-\s*$/u.test(plainText(previous.runs));
+      previous.runs = [...previous.runs, ...(hyphenated ? [] : [{text: ' '}]), ...block.runs];
+    } else merged.push({...block});
+  }
+  return merged;
+}
+
+function tidyBlocks(blocks) {
+  return mergeParagraphs(blocks).map(block => {
+    if (block.type === 'paragraph') return {...block, runs: tidyRuns(block.runs)};
+    if (block.type === 'list') return {...block, items: block.items.map(tidyRuns)};
+    if (block.type === 'table') {
+      return {...block, headers: block.headers.map(tidyRuns), rows: block.rows.map(row => row.map(tidyRuns))};
+    }
+    return block;
+  });
+}
+
+function tidyQuestion(body, fix) {
+  if (fix) correctQuestion(body, fix);
+  body.blocks = tidyBlocks(body.blocks);
+  if (body.after_choices) body.after_choices = tidyBlocks(body.after_choices);
+  body.choice_headers = body.choice_headers.map(tidyRuns);
+  for (const choice of body.choices) {
+    choice.cells = choice.cells.map(tidyRuns);
+    if (choice.blocks) choice.blocks = tidyBlocks(choice.blocks);
+    const blank = !body.choices_in_figure && !choice.blocks?.length &&
+      choice.cells.length === 1 && !plainText(choice.cells[0]).trim();
+    if (blank) choice.cells = [[{text: '见题图'}]];
+  }
+}
+
 function loadChapter(code) {
   if (chapterCache.has(code)) {
     const chapter = chapterCache.get(code);
@@ -2590,11 +2781,16 @@ function loadChapter(code) {
   if (!filename) return Promise.reject(new Error('找不到这个章节。'));
   const address = new URL(filename, document.baseURI);
   address.searchParams.set('v', offlineData.revision);
+  const corrections = loadCorrections();
   const request = fetch(address).then(async response => {
     if (!response.ok) throw new Error('章节文件暂时无法读取，请重试。');
     const chapter = await response.json();
     if (chapter.bank !== pageBank || chapter.code !== code || chapter.revision !== offlineData.revision) {
       throw new Error('章节数据版本不一致，请刷新页面。');
+    }
+    const fixes = await corrections;
+    for (const question of Object.values(chapter.questions)) {
+      if (question.electronic_content) tidyQuestion(question.electronic_content.body, fixes[question.question_id]);
     }
     chapterCache.set(code, chapter);
     if (chapterCache.size > chaptersHeldInMemory) chapterCache.delete(chapterCache.keys().next().value);
@@ -3028,17 +3224,131 @@ function focusQuestion(){}
 function applyZoom(){$('page-sheet').style.width=state.zoom+'%';$('electronic-question').style.fontSize=(18*state.zoom/100)+'px';$('zoom-level').textContent=state.zoom+'%';$('zoom-out').disabled=state.zoom<=80;$('zoom-in').disabled=state.zoom>=180;questionScratch.redraw('electronic-question');}
 
 const mathTags=new Set(['mi','mn','mo','mtext','mrow','mfrac','msup','msub','msubsup','msqrt','mmultiscripts','mprescripts','none']);
-function mathNode(tree){
-  if(!mathTags.has(tree.tag))throw new Error('无法显示公式');
-  const element=document.createElementNS('http://www.w3.org/1998/Math/MathML',tree.tag);
-  for(const child of tree.children)element.append(typeof child==='string'?document.createTextNode(child):mathNode(child));
+const mathSubject=/^(?:0620|9701)/.test(pageBank)?'chemistry':/^(?:0455|9708)/.test(pageBank)?'economics':'physics';
+const functionName=/(sin|cos|tan)/;
+const wordLike=text=>/\p{L}{4}/u.test(text)&&!functionName.test(text);
+const unitText=/^(?:[ckdm]?m|k?g|s|ms|K|A|N|C|J|V|W|T|mol|Pa|kPa|Hz|div|in|out|max|min|total|av)$/;
+function mathToken(tag,text,variable=false){
+  const element=document.createElementNS('http://www.w3.org/1998/Math/MathML',tag);
+  if(tag==='mi')element.setAttribute('mathvariant','normal');
+  if(variable)element.setAttribute('class','math-variable');
+  element.textContent=text.replace(/^(\d*)[-–](?=\d*$)/,'$1−');
   return element;
+}
+function mathSpace(width){
+  const element=document.createElementNS('http://www.w3.org/1998/Math/MathML','mspace');
+  element.setAttribute('width',width+'em');return element;
+}
+// 变量用斜体；单位、元素符号、角标和说明文字用正体
+function isVariable(text,setting){
+  if(setting.upright||mathSubject==='economics')return false;
+  if(mathSubject==='chemistry')return setting.symbol||/^[nxy]$/.test(text);
+  if(/^[A-Za-z]$/.test(text))return !setting.unit;
+  return !setting.wordy&&/^[A-Za-zπρθλ]{2,4}$/.test(text)&&/[A-Za-z]/.test(text)&&!unitText.test(text);
+}
+function mathLeaf(tag,text,setting){
+  const enthalpy=mathSubject==='chemistry'&&text.match(/^([ΔΔ∆])(H)$/);
+  const parts=enthalpy?enthalpy.slice(1):functionName.test(text)?text.split(functionName).filter(Boolean):[text];
+  if(parts.length===1&&!functionName.test(text))return [mathToken(tag,text,tag!=='mo'&&isVariable(text,setting))];
+  return parts.map((part,index)=>mathToken('mi',part,enthalpy?index===1:!functionName.test(part)&&isVariable(part,setting)));
+}
+function mathGroup(element,nodes,wordy){
+  let previous=null;
+  for(const node of nodes){
+    const before=previous?.textContent||'';const now=node.textContent;
+    if(previous&&previous.localName!=='mo'&&node.localName!=='mo'){
+      if(wordy)element.append(mathSpace(.25));
+      else if(/^(?:sin|cos|tan)$/.test(before)||/^(?:sin|cos|tan)$/.test(now))element.append(mathSpace(.17));
+    }
+    element.append(node);previous=node;
+  }
+  return element;
+}
+function mathNodes(tree,setting={}){
+  if(!mathTags.has(tree.tag))throw new Error('无法显示公式');
+  if(tree.children.some(child=>typeof child==='string'))return mathLeaf(tree.tag,tree.children.join(''),setting);
+  const element=document.createElementNS('http://www.w3.org/1998/Math/MathML',tree.tag);
+  if(tree.tag==='mrow'){
+    const wordy=setting.wordy||tree.children.some(child=>wordLike(mathText(child)));
+    return [mathGroup(element,tree.children.flatMap(child=>mathNodes(child,{...setting,wordy})),wordy)];
+  }
+  const scripted=/^m(?:sub|sup|subsup)$/.test(tree.tag);
+  for(const [index,child] of tree.children.entries()){
+    const next={...setting};
+    if(tree.tag==='mmultiscripts'||(scripted&&index))next.upright=!(mathSubject==='chemistry'&&/^[nxy]$/.test(mathText(child)));
+    else if(scripted){
+      const [base,...scripts]=tree.children.map(mathText);
+      next.unit=/^[a-zA-Z]+$/.test(base)&&(negativePower(tree)?unitText.test(base)||base==='v':/^(?:m[23]|s[23])$/.test(base+scripts[0]));
+      next.symbol=/^[AMKER]$/.test(base)&&/^(?:[racpwf]|sp|⦵)/.test(scripts[0]);
+    }
+    const nodes=mathNodes(child,next);
+    element.append(nodes.length===1?nodes[0]:mathGroup(document.createElementNS('http://www.w3.org/1998/Math/MathML','mrow'),nodes,false));
+  }
+  return [element];
 }
 function appendRuns(target,runs){
   for(const run of runs){
-    if(Object.hasOwn(run,'text'))target.append(document.createTextNode(run.text));
-    else if(run.math){const math=document.createElementNS('http://www.w3.org/1998/Math/MathML','math');math.append(mathNode(run.math));target.append(math);}
+    if(isText(run))target.append(document.createTextNode(run.text));
+    else if(run.math){
+      const math=document.createElementNS('http://www.w3.org/1998/Math/MathML','math');
+      math.append(...mathNodes(run.math));
+      if(math.querySelector('mfrac'))math.setAttribute('displaystyle','true');
+      target.append(math);
+      fitSoon(math);
+    }
   }
+  if(mathSubject==='chemistry')joinElementSymbols(target);
+}
+// Some sources split Mn and Zn into single letters, and the n would be set as a variable.
+function joinElementSymbols(target){
+  const walker=document.createTreeWalker(target,NodeFilter.SHOW_TEXT);
+  let before='';
+  while(walker.nextNode()){
+    const {data,parentElement}=walker.currentNode;
+    if(data==='n'&&/[MZ]$/.test(before)&&parentElement.matches('.math-variable:not(:is(msub,msup,msubsup) > :not(:first-child))')){
+      parentElement.removeAttribute('class');
+    }
+    before=data;
+  }
+}
+// A formula cannot wrap, so one wider than its line is set smaller. Tables scroll instead.
+const smallestMath=.5;
+function fitMath(article){
+  for(const math of article.querySelectorAll('math')){
+    if(math.closest('.table-scroll'))continue;
+    math.style.removeProperty('font-size');
+    let line=math.parentElement;
+    while(line!==article&&getComputedStyle(line).display.startsWith('inline'))line=line.parentElement;
+    const surface=math.closest('.choice-button,.printed-choice')||line;
+    const room=surface.getBoundingClientRect().right-(parseFloat(getComputedStyle(surface).paddingRight)||0)-line.getBoundingClientRect().left;
+    const width=math.getBoundingClientRect().width;
+    if(room>0&&width>room+.5)math.style.fontSize=`${Math.max(smallestMath,Math.floor(room/width*98)/100)}em`;
+  }
+}
+const mathWidths=new WeakMap();
+const mathFitter=new ResizeObserver(entries=>{
+  // Later than the observer, because a smaller formula changes the height being observed.
+  requestAnimationFrame(()=>{
+    for(const {target} of entries){
+      const setting=`${target.clientWidth} ${getComputedStyle(target).fontSize}`;
+      if(!target.clientWidth||mathWidths.get(target)===setting)continue;
+      mathWidths.set(target,setting);
+      fitMath(target);
+    }
+  });
+});
+// Formulas are built before their question is on the page, so measuring waits for the next frame.
+let unfitted=[];
+function fitSoon(math){
+  if(!unfitted.length)requestAnimationFrame(()=>{
+    const articles=new Set(unfitted.map(item=>item.closest('.electronic-question')).filter(Boolean));
+    unfitted=[];
+    for(const article of articles){
+      mathWidths.delete(article);
+      mathFitter.unobserve(article);mathFitter.observe(article);
+    }
+  });
+  unfitted.push(math);
 }
 function contentTable(headers,rows,choices=false,groups=[],interactive=false,onChoose=null){
   const wrap=document.createElement('div');wrap.className='table-scroll';wrap.tabIndex=0;
