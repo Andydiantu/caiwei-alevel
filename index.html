@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="采薇alevel课堂。按考纲练习 Cambridge 物理、化学和经济选择题。">
   <title>采薇alevel课堂</title>
-  <link rel="stylesheet" href="./style.css?v=c6cd6263dbc25c37">
+  <link rel="stylesheet" href="./style.css?v=c6cd6263dbc25c37-1">
   
 
 
@@ -196,9 +196,42 @@
         <div><h2 id="study-title" tabindex="-1"></h2><p id="study-meta"></p><p id="study-score" hidden></p></div>
         <button type="button" class="text-button" id="leave-study">返回题库</button>
       </header>
-      <div id="study-ready" class="study-ready" hidden>
-        <p>试卷已生成。开始测验后按计时作答，交卷后查看得分和答案。</p>
-        <button type="button" class="primary-button" id="start-timed-study">开始计时</button>
+      <div id="study-ready" class="paper-builder" hidden>
+        <div class="paper-builder-columns">
+          <details id="paper-picker" class="paper-picker">
+            <summary>查找并添加题目</summary>
+            <form id="paper-search-form" class="paper-search">
+              <label for="paper-search">题号、关键词或考点编号</label>
+              <div class="paper-search-line">
+                <input id="paper-search" type="search" autocomplete="off" aria-describedby="paper-search-help">
+                <button type="submit" class="secondary-button">加入</button>
+              </div>
+              <p id="paper-search-help"></p>
+              <div class="paper-search-filters">
+                <label><span class="sr-only">考点</span><select id="paper-search-section"><option value="">全部考点</option></select></label>
+                <label><span class="sr-only">考试年份</span><select id="paper-search-year"><option value="">全部年份</option></select></label>
+              </div>
+            </form>
+            <div class="paper-results-bar"><span id="paper-results-count" role="status"></span><button type="button" class="text-button" id="paper-add-all" hidden></button></div>
+            <ul id="paper-results" class="paper-list" aria-label="查找结果"></ul>
+            <button type="button" class="secondary-button" id="paper-more-results" hidden>显示更多</button>
+          </details>
+          <section class="paper-draft" aria-labelledby="paper-items-title">
+            <div class="paper-draft-bar">
+              <h3 id="paper-items-title">试卷题目 <span id="paper-items-count"></span></h3>
+              <div class="paper-draft-tools">
+                <button type="button" class="text-button" id="paper-preview-all">预览全部</button>
+                <button type="button" class="text-button" id="paper-by-topic">按考点排序</button>
+                <button type="button" class="text-button" id="paper-by-source">按年份排序</button>
+                <button type="button" class="text-button" id="paper-shuffle">打乱</button>
+                <button type="button" class="text-button" id="paper-undo" disabled>撤销</button>
+              </div>
+            </div>
+            <p id="paper-builder-status" class="paper-builder-status" role="status"></p>
+            <p id="paper-empty" class="paper-empty" hidden>还没有题目。查找题号或关键词，点“加入”放进试卷。</p>
+            <ol id="paper-items" class="paper-list" aria-label="试卷题目"></ol>
+          </section>
+        </div>
       </div>
       <div id="study-active" hidden>
         <div class="study-status" id="study-status"><span id="study-position"></span><time id="study-clock" aria-label="剩余时间"></time><button type="button" class="text-button" id="study-mistakes" hidden>只看错题与未答</button></div>
@@ -214,9 +247,21 @@
           <button type="button" class="text-button" id="study-report">报错</button>
         </nav>
       </div>
-      <div id="study-pdf-actions" class="study-pdf-actions" hidden>
-        <label><input type="checkbox" id="include-answer-key" checked>附独立答案页</label>
-        <button type="button" class="secondary-button" id="download-study-pdf">导出 PDF</button>
+      <div class="paper-finish">
+        <div id="paper-start" class="paper-start" hidden>
+          <label>限时 <input id="paper-draft-minutes" type="number" min="1" max="180"> 分钟</label>
+          <button type="button" class="primary-button" id="start-timed-study">开始计时</button>
+          <span>交卷后显示得分和答案。</span>
+        </div>
+        <div id="study-pdf-actions" class="study-pdf-actions" hidden>
+          <fieldset class="paper-output">
+            <legend>PDF 内容</legend>
+            <label><input type="radio" name="paper-output" value="paper" checked> 只要试卷</label>
+            <label><input type="radio" name="paper-output" value="both"> 试卷，末尾附答案页</label>
+            <label><input type="radio" name="paper-output" value="answers"> 只要答案</label>
+          </fieldset>
+          <button type="button" class="secondary-button" id="download-study-pdf">导出 PDF</button>
+        </div>
       </div>
     </section>
     <div class="workspace" id="workspace">
@@ -329,11 +374,12 @@
   </footer>
   <dialog id="paper-setup" class="study-dialog" aria-labelledby="paper-setup-title">
     <form id="paper-setup-form">
-      <h2 id="paper-setup-title">按考纲组卷</h2>
+      <h2 id="paper-setup-title">组卷</h2>
       <fieldset class="paper-modes">
         <legend>组卷方式</legend>
         <label><input type="radio" name="paper-mode" value="random" checked> 随机组卷</label>
         <label><input type="radio" name="paper-mode" value="custom"> 随机自选</label>
+        <label><input type="radio" name="paper-mode" value="manual"> 手动选题</label>
         <div id="paper-style-option" hidden>
           <label><input type="radio" name="paper-mode" value="style"> 真题风格</label>
           <button id="paper-topic-trigger" type="button" popovertarget="paper-topic-shares"
@@ -352,9 +398,10 @@
       <div id="paper-quotas" hidden></div>
       <div class="paper-settings">
         <label id="paper-total-field">题数 <input id="paper-count" type="number" min="1" max="40" value="40" required></label>
-        <label>限时（分钟） <input id="paper-minutes" type="number" min="1" max="180" value="45" required></label>
+        <label id="paper-minutes-field">限时（分钟） <input id="paper-minutes" type="number" min="1" max="180" value="45" required></label>
         <span id="paper-available" aria-live="polite"></span>
       </div>
+      <p id="paper-replace-note" hidden></p>
       <p id="paper-setup-error" role="alert" hidden></p>
       <div class="study-dialog-actions"><button type="button" class="secondary-button" data-close="paper-setup">取消</button><button class="primary-button" id="generate-paper" disabled>生成试卷</button></div>
     </form>
