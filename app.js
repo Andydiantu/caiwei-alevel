@@ -2560,11 +2560,11 @@ async function offlineFigureSrc(id,questionId){
         ?offlineBank.review_figures[id]:null;
       const encoded=reviewFigure||(await loadChapter(offlineBank.figure_chapters[id])).figures[id];
   if(!encoded)throw new Error('题目缺少图形');
-  if(offlineData.figure_encoding!=='gzip+base64')return {src:encoded,points:null};
+  if(offlineData.figure_encoding!=='gzip+base64')return {src:encoded,points:null,frame:null};
   const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
   const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  const svg=cropFigure(await new Response(stream).text(),id);
-  return {src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),points:figurePoints(svg,questionId)};
+  const {svg,frame}=cropFigure(await new Response(stream).text(),id);
+  return {src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),points:figurePoints(svg,questionId),frame};
 }
 
 // These crops include blank answer space or the page footer rule below the figure.
@@ -2590,20 +2590,132 @@ const trimmedFigures={
   'ch06202026mj22q37panel1-v1':0.6069,
   'ch06202023mj22q40panel1-v1':0.0374,
 };
-// These three captured a whole exam page. Each value is the viewBox of the actual figure.
+// These captured other parts of the exam page, usually the question text and the header of the
+// answer table below the diagram. Each value is the viewBox of the actual figure.
 const croppedFigures={
   'as97082025mj14q03fig1-v1':'64 346.5 305 153',
   'as97082025mj14q07fig1-v1':'193.3 385 205.8 172',
   'as97082025mj14q08fig1-v1':'64 131.5 325 147',
+  'as97082016mj11q20fig1-v1':'215.8 266 163.3 153.7',
+  'as97082016mj12q09fig1-v1':'137.2 84.7 320 184.7',
+  'as97082016mj12q17fig1-v1':'169.2 97.8 256.7 213.3',
+  'as97082016mj13q12fig1-v1':'201.6 300.1 191.7 190.3',
+  'as97082016mj13q13fig1-v1':'198.3 84.7 198.7 156.7',
+  'as97082016mj13q14fig1-v1':'153.9 505.4 287 111.7',
+  'as97082016mj13q26fig1-v1':'205 96.7 184.7 84.3',
+  'as97082016on11q14fig1-v1':'202.3 422.2 190.3 160.7',
+  'as97082016on12q09fig1-v1':'175 209.8 244.3 133.3',
+  'as97082016on13q07fig1-v1':'178.3 342.7 238 156.7',
+  'as97082016on13q11fig1-v1':'161.2 97.8 272.3 182.3',
+  'as97082017fm12q13fig1-v1':'179 97.9 237.3 176',
+  'as97082017fm12q14fig1-v1':'197.7 173.1 199.7 174.7',
+  'as97082017fm12q15fig1-v1':'133.7 97.7 324 179.3',
+  'as97082017fm12q25fig1-v1':'195.4 425.6 204 70',
+  'as97082017mj11q03fig1-v1':'155.9 364.1 282 177.7',
+  'as97082017mj11q13fig1-v1':'234.6 96.7 125.3 91.3',
+  'as97082017mj13q19fig1-v1':'179.3 265.6 236 161',
+  'as97082017on11q12fig1-v1':'201.4 97.1 192 179',
+  'as97082017on11q13fig1-v1':'190.4 97.4 214.3 170.7',
+  'as97082017on12q09fig1-v1':'202.4 445 190.3 165.3',
+  'as97082017on13q22fig1-v1':'59 89.6 477 144.7',
+  'as97082017on13q29fig1-v1':'150.6 109.8 321.3 162',
+  'as97082018fm12q12fig1-v1':'207.4 262.7 180.3 175.7',
+  'as97082018mj11q26fig1-v1':'188.7 110.3 218 181.3',
+  'as97082018mj13q01fig1-v1':'165 86.8 264.3 200.3',
+  'as97082018mj13q25fig1-v1':'213 109.2 168.7 91',
+  'as97082018on11q13fig1-v1':'181.4 97.1 231.7 200',
+  'as97082018on11q16fig1-v1':'183.7 97.3 228 182.7',
+  'as97082018on11q21fig1-v1':'171.7 84.4 251.3 144',
+  'as97082018on12q10fig1-v1':'202.7 97.2 189.3 177.7',
+  'as97082018on13q12fig1-v1':'198.4 326.5 198.3 163',
+  'as97082018on13q23fig1-v1':'199.4 109.9 196.3 168.3',
+  'as97082018on13q27fig1-v1':'91.4 148.2 408.7 194.3',
+  'as97082019fm12q10fig1-v1':'142 84.4 311 196',
+  'as97082019fm12q20fig1-v1':'200 401.7 194.7 170',
+  'as97082019fm12q27fig1-v1':'199.7 236.9 196 162.3',
+  'as97082019mj11q25fig1-v1':'163.7 442.1 267.7 91.3',
+  'as97082019mj12q05fig1-v1':'173.7 211 247 195',
+  'as97082019mj12q29fig1-v1':'191.7 375.5 211.3 177',
+  'as97082019mj13q09fig1-v1':'173 216.5 248 213.3',
+  'as97082019mj13q23fig1-v1':'148 77 298.7 198',
+  'as97082019on11q25fig1-v1':'151.4 84.9 291.3 156.3',
+  'as97082019on13q08fig1-v1':'60.3 415.8 446.7 139.7',
+  'as97082019on13q12fig1-v1':'175.3 80.5 215.7 146.7',
+  'as97082020fm12q12fig1-v1':'175.4 89.9 244.3 160.3',
+  'as97082020mj11q06fig1-v1':'198.4 97.3 198.7 156.3',
+  'as97082020mj12q30fig1-v1':'60.4 127.8 474 189',
+  'as97082020on11q25fig1-v1':'128.4 84.5 337.7 190',
+  'as97082020on12q15fig1-v1':'187.7 405.5 220 187',
+  'as97082020on12q16fig1-v1':'160.4 98 274.3 187',
+  'as97082020on13q22fig1-v1':'169 121.9 256.7 175.3',
+  'as97082021fm12q02fig1-v1':'195.7 380.8 202.7 148.7',
+  'as97082021mj11q09fig1-v1':'188.2 533 247.7 171.7',
+  'as97082021mj11q11fig1-v1':'202.4 312.8 190.3 162.7',
+  'as97082021mj12q15fig1-v1':'197.4 85 200.3 179',
+  'as97082021on12q11fig1-v1':'130.7 396.1 333.3 147.3',
+  'as97082021on12q13fig1-v1':'184.7 376.1 225.3 194.3',
+  'as97082021on13q26fig1-v1':'178.4 109.8 238 161',
+  'as97082022fm12q18fig1-v1':'168.7 114.5 257 231',
+  'as97082022fm12q22fig1-v1':'181.4 114.3 232 157.3',
+  'as97082022mj11q25fig1-v1':'151.7 97.2 291 144.7',
+  'as97082022mj13q19fig1-v1':'218.4 84.9 158.7 147.7',
+  'as97082022mj14q08fig1-v1':'133.4 85 328.7 185.7',
+  'as97082022mj14q24fig1-v1':'213.7 224.2 167.7 165',
+  'as97082022on11q11fig1-v1':'179.7 97.2 235.7 171.7',
+  'as97082022on13q04fig1-v1':'200 84.9 195.3 140.3',
+  'as97082023fm12q29fig1-v1':'164.7 84 265.3 70.3',
+  'as97082023mj11q23fig1-v1':'188.4 327.2 218.7 171',
+  'as97082023mj13q28fig1-v1':'178.7 97.9 237.3 178',
+  'as97082023on11q06fig1-v1':'175.4 229.1 244.3 160.3',
+  'as97082023on11q18fig1-v1':'67.4 210.5 481.7 33.7',
+  'as97082023on13q05fig1-v1':'190.4 211.3 214.3 168',
+  'as97082023on13q26fig1-v1':'174.7 99.4 246 205.3',
+  'as97082024fm12q22fig1-v1':'200.4 249.5 194.3 156',
+  'as97082024on12q10fig1-v1':'172.4 327 250.3 184.3',
+  'as97082024on13q10fig1-v1':'183.4 290.5 228.7 177.3',
+  'as97082024on13q18fig1-v1':'150.4 84 294 112.3',
+  'as97082025fm12q18fig1-v1':'195.3 104.1 206.3 167.3',
+  'as97082025mj12q08fig1-v1':'69.3 218.4 371 230.7',
+  'as97082025on12q07fig1-v1':'211 91.4 174.7 157.7',
+  'as97082025on12q16fig1-v1':'164.3 234.8 268.3 190.3',
+  'as97082025on12q30fig1-v1':'161.7 91.5 273 208.3',
+  'as97082025on14q10fig1-v1':'162.7 221.6 260 218.7',
+  'as97082026fm12q02fig1-v1':'69.3 249.5 256.7 178',
+  'as97082026mj11q27fig1-v1':'69.7 89.2 382 127.3',
+  'as97082026mj13q23fig1-v1':'109.3 228.6 332.3 90.7',
+  'as97082026mj14q24fig1-v1':'59 244.5 252.7 168.7',
 };
+const labelRuler=document.createElement('canvas').getContext('2d');
+// Some crops cut through axis labels at their edge. Widen the frame until each label is whole.
+function includeLabels(svg,[left,top,width,height]){
+  let right=left+width,bottom=top+height;
+  for(const [,x,y,size,text] of svg.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)" font-size="([\d.]+)"[^>]*>([^<]*)</g)){
+    const label=text.replace(/&(?:lt|gt|amp);/g,'x').trim();
+    if(!label||label.length>32)continue;
+    labelRuler.font=`${size}px sans-serif`;
+    const from=Number(x),to=from+labelRuler.measureText(label).width;
+    const above=y-.8*size,below=Number(y)+.25*size;
+    if(to<left-5||from>right+5||below<top-5||above>bottom+5)continue;
+    left=Math.min(left,from-1);right=Math.max(right,to+1);
+    top=Math.min(top,above-1);bottom=Math.max(bottom,below+1);
+  }
+  return [left,top,right-left,bottom-top];
+}
+// Returns the figure to show, and that frame relative to the original one for placing answer buttons.
 function cropFigure(svg,id){
-  const share=trimmedFigures[id],crop=croppedFigures[id];
-  if(!share&&!crop)return svg;
-  return svg.replace(/<svg\b[^>]*>/,root=>root.replace(/\s(?:width|height)="[^"]*"/g,'')
-    .replace(/\bviewBox="([^"]*)"/,(_,box)=>{
-      const [x,y,width,height]=box.trim().split(/[\s,]+/).map(Number);
-      return `viewBox="${crop||[x,y,width,height*share].join(' ')}"`;
-    }));
+  const root=svg.match(/<svg\b[^>]*>/)?.[0]||'';
+  const original=root.match(/\bviewBox="([^"]*)"/)?.[1].trim().split(/[\s,]+/).map(Number);
+  if(!original)return {svg,frame:null};
+  const [x,y,width,height]=original;
+  const shown=croppedFigures[id]?.split(' ').map(Number)||
+    (trimmedFigures[id]?[x,y,width,height*trimmedFigures[id]]:includeLabels(svg,original));
+  if(shown.every((value,index)=>Math.abs(value-original[index])<.01))return {svg,frame:null};
+  const viewBox=shown.map(value=>Number(value.toFixed(2))).join(' ');
+  return {
+    svg:svg.replace(root,()=>root.replace(/\s(?:width|height|style)="[^"]*"/g,'')
+      .replace(/\bviewBox="[^"]*"/,`viewBox="${viewBox}" style="background:#fff"`)),
+    frame:{x:(shown[0]-x)/width,y:(shown[1]-y)/height,width:shown[2]/width,height:shown[3]/height},
+  };
 }
 
 // Redrawn figures use PDF points. Figures traced from page renders use pixels at a fixed
@@ -2623,8 +2735,14 @@ function figurePoints(svg,questionId){
 }
 
 function loadOfflineFigure(image,id,questionId,canvas){
-  image.offlineReady=offlineFigureSrc(id,questionId).then(({src,points})=>{
+  image.offlineReady=offlineFigureSrc(id,questionId).then(({src,points,frame})=>{
     if(points)canvas.style.setProperty('--figure-points',points.toFixed(2));
+    if(frame){
+      for(const button of canvas.querySelectorAll('.figure-choice')){
+        button.style.left=(button.dataset.x/100-frame.x)/frame.width*100+'%';
+        button.style.top=(button.dataset.y/100-frame.y)/frame.height*100+'%';
+      }
+    }
     image.src=src;
   },()=>{
     image.dispatchEvent(new Event('error'));
@@ -3152,7 +3270,8 @@ function appendBlocks(target,blocks,questionId,figureOptions,onChoose){
         for(const [label,x,y] of options.points){
           const button=choiceButton(label,onChoose);
           button.classList.add('figure-choice');button.textContent=label;
-          button.style.left=x+'%';button.style.top=y/(trimmedFigures[block.figure_id]||1)+'%';canvas.append(button);
+          button.dataset.x=x;button.dataset.y=y;
+          button.style.left=x+'%';button.style.top=y+'%';canvas.append(button);
         }
         const viewport=document.createElement('div');viewport.className='figure-viewport';viewport.append(canvas);
         const hint=document.createElement('span');
