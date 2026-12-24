@@ -1278,6 +1278,19 @@ function buildPrintPaper(target,questions,minutes,answerKey){
 const questionScratch = (() => {
   const pads = new Map();
   const pens = [['黑笔', '#272b30'], ['蓝笔', '#195cc6'], ['红笔', '#c43839']];
+  // Stroke and eraser diameters in CSS pixels, shared by every pad and kept between visits.
+  const sizes = {
+    pen: {label: '笔迹粗细', min: 1, max: 12, step: .5, value: 2.5},
+    erase: {label: '橡皮大小', min: 6, max: 80, step: 2, value: 20}
+  };
+  const sizeKey = name => `caiwei-scratch-${name}`;
+  for (const [name, size] of Object.entries(sizes)) {
+    try {
+      const saved = Number(localStorage.getItem(sizeKey(name)));
+      if (saved >= size.min && saved <= size.max) size.value = saved;
+    } catch {}
+  }
+  const sizeName = mode => mode === 'erase' ? 'erase' : 'pen';
 
   // DOM paths survive rebuilding the same question after a study answer.
   function locate(article, node) {
@@ -1355,7 +1368,7 @@ const questionScratch = (() => {
     canvas.setAttribute('aria-hidden', 'true');
     const context = canvas.getContext('2d');
     if (!context) return null;
-    let id, enabled = false, mode = pens[0][1], strokes = [], active = null, request = 0;
+    let id, enabled = false, mode = pens[0][1], strokes = [], active = null, hover = null, request = 0;
 
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -1381,15 +1394,48 @@ const questionScratch = (() => {
       button.addEventListener('click', () => { mode = value; updateTools(); });
       palette.append(button);
     }
+    const sizeControl = document.createElement('label');
+    sizeControl.className = 'scratch-size';
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    const sample = document.createElement('span');
+    sample.className = 'scratch-size-sample';
+    sample.setAttribute('aria-hidden', 'true');
+    const dot = document.createElement('span');
+    sample.append(dot);
+    sizeControl.append('粗细', slider, sample);
+    palette.append(sizeControl);
+    slider.addEventListener('input', () => {
+      const name = sizeName(mode);
+      sizes[name].value = Number(slider.value);
+      try { localStorage.setItem(sizeKey(name), slider.value); } catch {}
+      updateSize();
+    });
     tools.replaceChildren(toggle, palette);
+
+    function updateSize() {
+      const size = sizes[sizeName(mode)];
+      Object.assign(slider, {min: size.min, max: size.max, step: size.step, value: size.value});
+      sizeControl.title = size.label;
+      slider.setAttribute('aria-label', size.label);
+      slider.setAttribute('aria-valuetext', `${size.value} 像素`);
+      // The pen sample is drawn at its true size. The eraser is shown to scale on the page instead.
+      const erasing = mode === 'erase';
+      const diameter = erasing ? 6 + 16 * (size.value-size.min) / (size.max-size.min) : size.value;
+      dot.style.width = dot.style.height = `${diameter}px`;
+      dot.style.background = erasing ? '#fff' : mode;
+      dot.style.borderWidth = erasing ? '1.5px' : '0';
+    }
 
     function updateTools() {
       toggle.textContent = enabled ? '结束草稿' : '草稿';
       toggle.setAttribute('aria-pressed', String(enabled));
       palette.hidden = !enabled;
-      for (const button of palette.children) button.setAttribute('aria-pressed', String(button.dataset.tool === mode));
+      for (const button of palette.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.tool === mode));
       canvas.classList.toggle('is-drawing', enabled);
       canvas.classList.toggle('is-erasing', mode === 'erase');
+      if (mode !== 'erase' || !enabled) hover = null;
+      updateSize();
     }
     function finish() {
       if (!active) return;
@@ -1453,6 +1499,16 @@ const questionScratch = (() => {
         }
         context.restore();
       }
+      if (hover) {
+        const x = hover.x-box.left, y = hover.y-box.top;
+        context.beginPath();
+        context.arc(x, y, sizes.erase.value/2, 0, 2*Math.PI);
+        context.fillStyle = '#ffffff40';
+        context.fill();
+        context.lineWidth = 1.5;
+        context.strokeStyle = '#526556';
+        context.stroke();
+      }
     }
     function redraw() {
       if (!request && canvas.isConnected) request = requestAnimationFrame(paint);
@@ -1466,13 +1522,15 @@ const questionScratch = (() => {
         if (!f) continue;
         const clip = f.clip?.getBoundingClientRect();
         const parts = [];
+        // Count the ink's own thickness so nothing stays visible under the eraser.
+        const reach = (sizes.erase.value + s.width*f.unit) / 2;
         let hit = false;
         for (const line of s.parts) {
           let part = [];
           for (const p of line) {
             const x = f.x + p.x*f.unit, y = f.y + p.y*f.unit;
             if ((!clip || (x >= clip.left && x <= clip.right && y >= clip.top && y <= clip.bottom))
-                && distanceToSegment(x, y, a, b) <= 10) {
+                && distanceToSegment(x, y, a, b) <= reach) {
               hit = true;
               if (part.length) parts.push(part);
               part = [];
@@ -1513,6 +1571,7 @@ const questionScratch = (() => {
       if (mode === 'erase') {
         const point = {x:event.clientX, y:event.clientY};
         active = {pointer:event.pointerId, last:point};
+        hover = point;
         erase(point, point);
         canvas.setPointerCapture(event.pointerId);
         redraw();
@@ -1526,16 +1585,26 @@ const questionScratch = (() => {
       if (!f) return;
       const x = (event.clientX-f.x)/f.unit, y = (event.clientY-f.y)/f.unit;
       const parts = [[{x,y}]];
-      const stroke = {anchor, key: JSON.stringify(anchor), parts, path: inkPath(parts), mode, width: 2.6/f.unit};
+      const stroke = {anchor, key: JSON.stringify(anchor), parts, path: inkPath(parts), mode, width: sizes.pen.value/f.unit};
       strokes.push(stroke);
       active = {pointer: event.pointerId, stroke};
       canvas.setPointerCapture(event.pointerId);
       redraw();
     });
-    canvas.addEventListener('pointermove', extend);
+    canvas.addEventListener('pointermove', event => {
+      if (enabled && mode === 'erase' && event.isPrimary) {
+        hover = {x: event.clientX, y: event.clientY};
+        redraw();
+      }
+      extend(event);
+    });
     canvas.addEventListener('pointerup', event => {
       if (active?.pointer === event.pointerId) { extend(event); finish(); }
+      if (event.pointerType !== 'mouse' && hover) { hover = null; redraw(); }
     });
+    for (const type of ['pointerleave','pointercancel']) {
+      canvas.addEventListener(type, () => { if (hover) { hover = null; redraw(); } });
+    }
     for (const type of ['pointercancel','lostpointercapture']) {
       canvas.addEventListener(type, event => { if (active?.pointer === event.pointerId) finish(); });
     }
