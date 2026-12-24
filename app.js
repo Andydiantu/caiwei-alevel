@@ -1219,7 +1219,8 @@ function createDailyController(progress,availableBanks){
 
 'use strict';
 
-function buildPrintPaper(target,questions,minutes,answerKey){
+// contents: 'paper', 'both' (answers on their own last page) or 'answers'.
+function buildPrintPaper(target,questions,minutes,contents){
   const element=(tag,contents,className)=>{
     const node=document.createElement(tag);
     if(contents!==undefined)node.textContent=contents;
@@ -1234,11 +1235,11 @@ function buildPrintPaper(target,questions,minutes,answerKey){
   const paperNumber=questions[0].question_id.split('-')[3][0];
   const level = code==='9708'&&paperNumber==='3'?'A Level':code.startsWith('97')?'AS':'IGCSE';
   header.append(element('h1',`${level} ${subject} ${code}`),
-    element('p',`Paper ${paperNumber} Practice · ${questionCount} question${questionCount===1?'':'s'} · ${timing}`),
-    element('p','Name: ______________________________     Date: ______________','paper-name'));
+    element('p',`Paper ${paperNumber} Practice · ${questionCount} question${questionCount===1?'':'s'} · ${timing}`));
+  if(contents!=='answers')header.append(element('p','Name: ______________________________     Date: ______________','paper-name'));
   const paper=element('div',undefined,'paper-document');
   paper.append(header);
-  for(const [index,question] of questions.entries()){
+  if(contents!=='answers')for(const [index,question] of questions.entries()){
     const item=element('article',undefined,'printed-question electronic-question');
     if(question.electronic_content.body.blocks.some(block=>block.type==='figure'&&block.source_layout)){
       item.classList.add('printed-source-layout');
@@ -1248,8 +1249,8 @@ function buildPrintPaper(target,questions,minutes,answerKey){
     item.append(element('p',examSource(question),'paper-source'));
     paper.append(item);
   }
-  if(answerKey){
-    const answers=element('section',undefined,'paper-key');
+  if(contents!=='paper'){
+    const answers=element('section',undefined,contents==='answers'?'paper-key paper-key-only':'paper-key');
     answers.append(element('h2','Answer Key'));
     const table=element('table');
     const columns=element('thead');
@@ -1789,6 +1790,437 @@ function studySource(question){
     markScheme:question.ms_filename,markSchemePage:question.ms_pdf_page};
 }
 
+const sessionOrder=['FM','MJ','ON'];
+function byExamSource(a,b){
+  return b.year-a.year||sessionOrder.indexOf(a.session_code)-sessionOrder.indexOf(b.session_code)
+    ||a.component_code.localeCompare(b.component_code)||a.original_question_number-b.original_question_number;
+}
+
+// Reads "9702-2025-ON-11-Q15", "9702/11/M/J/24 Q5", "s24 qp 11" and "2024 MJ 11 Q1-5". Anything else gives null.
+function parsePaperReference(text,{components,years}){
+  if(/\d\.\d/.test(text))return null;
+  const found={};
+  let rest=` ${text.normalize('NFKC').toLowerCase()} `;
+  const take=(pattern,read)=>{
+    const match=rest.match(pattern);
+    if(!match)return;
+    read(match);
+    rest=rest.replace(pattern,' ');
+  };
+  rest=rest.replace(/\b(?:feb(?:ruary)?\s*\/\s*mar(?:ch)?|f\s*\/\s*m)\b|春季?/g,' fm ')
+    .replace(/\b(?:may\s*\/\s*june?|m\s*\/\s*j)\b|夏季?/g,' mj ')
+    .replace(/\b(?:oct(?:ober)?\s*\/\s*nov(?:ember)?|o\s*\/\s*n)\b|(?:秋冬|秋|冬)季?/g,' on ')
+    .replace(/第?\s*(\d{1,2})\s*[题題]/g,' q$1 ').replace(/[年卷]/g,' ');
+  take(/^\s*(0455|0620|0625|9701|9702|9708)(?=\D)/,([,code])=>{found.code=code;});
+  take(/(?<![a-z])q(?:uestion)?s?\s*(\d{1,2})(?:\s*(?:[-–—~至到]|to)\s*q?\s*(\d{1,2}))?(?!\d)/,([,first,last])=>{
+    found.first=Number(first);found.last=Number(last||first);
+  });
+  rest=rest.replace(/[-/_|·,.]+/g,' ');
+  take(/ ([msw])(\d\d)(?= )/,([,session,year])=>{
+    found.session={m:'FM',s:'MJ',w:'ON'}[session];found.year=2000+Number(year);
+  });
+  take(/ (?:qp|ms|paper|p|component) ?(\d\d)(?= )/,([,component])=>{found.component=component;});
+  const tokens=rest.replace(/(\d)(?=[a-z])/g,'$1 ').replace(/([a-z])(?=\d)/g,'$1 ').split(/\s+/).filter(Boolean);
+  const year=tokens.find(token=>/^20\d\d$/.test(token));
+  if(year&&!found.year)found.year=Number(year);
+  for(const [index,token] of tokens.entries()){
+    const number=Number(token);
+    if(/^(fm|mj|on)$/.test(token)&&!found.session)found.session=token.toUpperCase();
+    else if(number===found.year&&token.length===4)continue;
+    else if(/^\d\d$/.test(token)&&!found.year&&/^(fm|mj|on)$/.test(tokens[index-1])&&years.has(2000+number))found.year=2000+number;
+    else if(!found.component&&components.has(token))found.component=token;
+    else if(!found.first&&found.component&&/^\d{1,2}$/.test(token))found.first=found.last=number;
+    else return null;
+  }
+  // A bare number such as "11" is ambiguous, so leave it to the text search.
+  return found.year||found.session||found.first||found.component&&!/^\s*\d+\s*$/.test(text)?found:null;
+}
+
+function findPaperQuestions(query,questions,inSection){
+  const segments=query.split(/[\n,，;；、]+/).map(part=>part.trim()).filter(Boolean);
+  if(!segments.length)return {items:[...questions].sort(byExamSource),missing:[],exact:false};
+  const known={components:new Set(questions.map(item=>item.component_code)),years:new Set(questions.map(item=>item.year))};
+  let previous=null;
+  const references=segments.map(segment=>{
+    let reference=parsePaperReference(segment,known);
+    if(!reference&&previous&&/^\d{1,2}$/.test(segment))reference={first:Number(segment),last:Number(segment)};
+    if(!reference)return null;
+    // "2024 MJ 11 Q1, Q3" names the paper once.
+    if(previous&&!reference.year&&!reference.session&&!reference.component)reference={...previous,...reference};
+    previous=reference;
+    return reference;
+  });
+  if(!references.some(Boolean)){
+    const phrase=query.trim().toLowerCase();
+    const words=phrase.split(/[\s,，]+/).filter(Boolean);
+    const items=questions.filter(item=>words.every(word=>/^\d+(\.\d+)+$/.test(word)
+      ?inSection(item,word):offlineSearch.get(item.question_id).includes(word)));
+    const loose=item=>offlineSearch.get(item.question_id).includes(phrase)?0:1;
+    return {items:items.sort((a,b)=>loose(a)-loose(b)||byExamSource(a,b)),missing:[],exact:false};
+  }
+  const items=new Set(),missing=[];
+  for(const [index,reference] of references.entries()){
+    const matches=reference?questions.filter(item=>(!reference.code||item.question_id.startsWith(reference.code))
+      &&(!reference.year||item.year===reference.year)&&(!reference.session||item.session_code===reference.session)
+      &&(!reference.component||item.component_code===reference.component)
+      &&(!reference.first||(item.original_question_number>=reference.first&&item.original_question_number<=reference.last))):[];
+    if(!matches.length)missing.push(segments[index]);
+    for(const item of matches.sort(byExamSource))items.add(item);
+  }
+  const exact=references.every(reference=>!reference||reference.first&&reference.year&&reference.session&&reference.component);
+  return {items:[...items],missing,exact};
+}
+
+// Edits the paper that has been put together but not started: find, add, preview, order and remove questions.
+function createPaperBuilder({sections,sectionOf,identity,loadQuestions,edit}){
+  const limit=40,pageSize=20;
+  const list=$('paper-items'),results=$('paper-results'),search=$('paper-search');
+  const items=new Map(allQuestions.map(item=>[item.question_id,item]));
+  const rows=new Map();
+  let paper=null,found={items:[],missing:[],exact:false},shownResults=pageSize,history=[];
+  const label=item=>`${examSource(item)}`;
+  const say=message=>{$('paper-builder-status').textContent=message;};
+  const make=(tag,className,text)=>{
+    const node=document.createElement(tag);
+    if(className)node.className=className;
+    if(text!==undefined)node.textContent=text;
+    return node;
+  };
+  const button=(text,name,click)=>{
+    const node=make('button','text-button',text);
+    node.type='button';
+    if(name)node.setAttribute('aria-label',name);
+    node.addEventListener('click',click);
+    return node;
+  };
+  const inSection=(item,code)=>[sectionOf(item),item.primary_objective].some(value=>value===code||value?.startsWith(code+'.'));
+
+  // Reads the stored paper inside the transaction, so quick clicks and other tabs cannot undo each other.
+  async function change(update,message){
+    let before;
+    try{
+      const stored=await edit(paper.id,current=>{
+        const ids=update([...current.ids]);
+        if(!ids)return null;
+        before=current.ids;
+        return {ids:ids.slice(0,limit)};
+      });
+      if(!before)return false;
+      history.push(before);
+      $('paper-undo').disabled=false;
+      if(message)say(typeof message==='function'?message(stored):message);
+      return true;
+    }catch(error){toast(error.message||'试卷未保存，请重试。');return false;}
+  }
+
+  function describe(id){
+    const item=items.get(id);
+    const text=make('div','paper-item-text');
+    if(!item){text.append(make('strong',null,id),make('p',null,'题库中已没有这道题，请移除。'));return text;}
+    const code=sectionOf(item);
+    const heading=make('strong',null,label(item));
+    heading.lang='en';
+    const stem=item.search_text.split(/\n\s*A\s/)[0];
+    const plain=text=>text.replace(/\s+/g,' ').trim();
+    // Some stems are only in the figure, whose text the catalogue also holds.
+    const words=make('p',null,plain(stem.replace(/\[Figure[^\]]*\]/g,''))||plain(stem.replace(/\[Figure:?|\]/g,'')));
+    words.lang='en';
+    text.append(heading,make('small',null,[code,sections.get(code)].filter(Boolean).join(' ')),words);
+    return text;
+  }
+
+  function previewControl(id,row){
+    const control=button('预览',`预览 ${id}`,()=>void toggle());
+    control.setAttribute('aria-expanded','false');
+    let article=null;
+    async function toggle(open=!article){
+      if(open===Boolean(article))return;
+      control.setAttribute('aria-expanded',String(open));
+      control.textContent=open?'收起':'预览';
+      if(!open){article.remove();article=null;return;}
+      const target=article=make('article','electronic-question paper-preview');
+      target.lang='en';
+      target.append(make('p',null,'正在读取题目…'));
+      row.append(target);
+      try{
+        const [question]=await loadQuestions([id]);
+        target.replaceChildren();
+        renderQuestionContent(target,question.electronic_content.body,id);
+      }catch(error){target.textContent=error.message||'题目读取失败，请重试。';}
+    }
+    return {control,toggle,isOpen:()=>Boolean(article)};
+  }
+
+  function move(id,to){
+    return change(ids=>{
+      const from=ids.indexOf(id);
+      if(from<0||to<0||to>=ids.length||from===to)return null;
+      ids.splice(to,0,...ids.splice(from,1));
+      return ids;
+    },`已移到第 ${to+1} 题。`);
+  }
+
+  function dragHandle(id,row){
+    const handle=button('⠿',`拖动调整顺序，或用上下方向键移动 ${id}`,()=>{});
+    handle.classList.add('paper-item-handle');
+    handle.title='拖动排序';
+    handle.addEventListener('keydown',event=>{
+      const step={ArrowUp:-1,ArrowDown:1}[event.key];
+      if(!step)return;
+      event.preventDefault();
+      void move(id,paper.ids.indexOf(id)+step);
+    });
+    handle.addEventListener('pointerdown',event=>{
+      if(event.button!==0||!event.isPrimary)return;
+      event.preventDefault();
+      handle.focus();
+      handle.setPointerCapture(event.pointerId);
+      const pointer=event.pointerId,startY=event.clientY+scrollY;
+      let y=event.clientY,target=null,frame=0,finished=false;
+      row.classList.add('is-dragged');
+      const mark=()=>{
+        for(const item of list.children)item.classList.remove('drop-before','drop-after');
+        const others=[...list.children].filter(item=>item!==row);
+        const next=others.findIndex(item=>{const box=item.getBoundingClientRect();return y<box.top+box.height/2;});
+        target=next<0?others.length:next;
+        if(next>=0)others[next].classList.add('drop-before');
+        else others.at(-1)?.classList.add('drop-after');
+      };
+      const follow=()=>{
+        const edge=110,speed=y<edge?y-edge:y>innerHeight-edge?y-innerHeight+edge:0;
+        if(speed)scrollBy(0,speed/5);
+        // Shifted sideways so the line that marks the new place stays visible.
+        row.style.transform=`translate(16px,${y+scrollY-startY}px)`;
+        mark();
+        frame=requestAnimationFrame(follow);
+      };
+      const drag=moved=>{if(moved.pointerId===pointer)y=moved.clientY;};
+      const finish=ended=>{
+        if(finished||ended.pointerId!==pointer)return;
+        finished=true;
+        cancelAnimationFrame(frame);
+        if(ended.type==='pointerup'){y=ended.clientY;mark();}
+        for(const item of list.children)item.classList.remove('drop-before','drop-after','is-dragged');
+        row.style.transform='';
+        for(const type of ['pointermove','pointerup','pointercancel','lostpointercapture']){
+          handle.removeEventListener(type,type==='pointermove'?drag:finish);
+        }
+        if(ended.type==='pointerup')void move(id,target);
+      };
+      handle.addEventListener('pointermove',drag);
+      for(const type of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(type,finish);
+      follow();
+    });
+    return handle;
+  }
+
+  function paperRow(id){
+    if(rows.has(id))return rows.get(id);
+    const node=make('li','paper-item');
+    const number=make('span','paper-item-number');
+    const preview=previewControl(id,node);
+    const up=button('↑',`上移 ${id}`,()=>void move(id,paper.ids.indexOf(id)-1));
+    const down=button('↓',`下移 ${id}`,()=>void move(id,paper.ids.indexOf(id)+1));
+    const swap=button('换一题',`换一道同考点的题，替换 ${id}`,()=>{
+      const item=items.get(id);
+      const used=new Set(paper.ids.filter(other=>items.has(other)).map(other=>identity(items.get(other))));
+      const other=shuffled(allQuestions).find(candidate=>sectionOf(candidate)===sectionOf(item)&&!used.has(identity(candidate)));
+      if(!other){toast('这个考点没有其他题可换。');return;}
+      void change(ids=>{
+        const at=ids.indexOf(id);
+        if(at<0||ids.includes(other.question_id))return null;
+        ids[at]=other.question_id;
+        return ids;
+      },`已换成 ${label(other)}。`).then(changed=>{
+        if(changed)rows.get(other.question_id)?.node.querySelector('.paper-item-swap')?.focus();
+      });
+    });
+    swap.classList.add('paper-item-swap');
+    swap.hidden=!items.has(id);
+    preview.control.hidden=!items.has(id);
+    const remove=button('移除',`移除 ${id}`,()=>{
+      const next=paper.ids[paper.ids.indexOf(id)+1]||paper.ids[paper.ids.indexOf(id)-1];
+      void change(ids=>ids.includes(id)?ids.filter(other=>other!==id):null,`已移除 ${items.has(id)?label(items.get(id)):id}，可点“撤销”恢复。`)
+        .then(changed=>{if(changed)(rows.get(next)?.node.querySelector('.paper-item-remove')||search).focus({preventScroll:true});});
+    });
+    remove.classList.add('paper-item-remove');
+    const actions=make('div','paper-item-actions');
+    actions.append(preview.control,swap,up,down,remove);
+    node.append(dragHandle(id,node),number,describe(id),actions);
+    const row={node,number,up,down,preview};
+    rows.set(id,row);
+    return row;
+  }
+
+  function paintPaper(){
+    const {ids}=paper;
+    const focused=list.contains(document.activeElement)?document.activeElement:null;
+    for(const [id,row] of rows)if(!ids.includes(id)){row.node.remove();rows.delete(id);}
+    const ordered=ids.map(paperRow);
+    if(ordered.some((row,index)=>list.children[index]!==row.node))list.replaceChildren(...ordered.map(row=>row.node));
+    for(const [index,row] of ordered.entries()){
+      row.number.textContent=index+1;
+      row.up.disabled=index===0;
+      row.down.disabled=index===ordered.length-1;
+    }
+    if(focused?.isConnected){
+      const target=focused.disabled?focused.closest('.paper-item').querySelector('.paper-item-handle'):focused;
+      target.focus({preventScroll:true});
+    }
+    $('paper-items-count').textContent=`${ids.length} / ${limit}`;
+    $('paper-empty').hidden=ids.length>0;
+    for(const id of ['paper-by-topic','paper-by-source','paper-shuffle'])$(id).disabled=ids.length<2;
+    $('paper-preview-all').disabled=!ids.length;
+    $('paper-preview-all').textContent=ordered.length&&ordered.every(row=>row.preview.isOpen())?'收起全部':'预览全部';
+    if(document.activeElement!==$('paper-draft-minutes'))$('paper-draft-minutes').value=paper.minutes;
+    $('start-timed-study').disabled=$('download-study-pdf').disabled=!ids.length;
+  }
+
+  const picks=[];
+  function paintPicks(){
+    const chosen=new Map(paper.ids.map((id,index)=>[items.has(id)?identity(items.get(id)):id,{id,number:index+1}]));
+    for(const {item,add} of picks){
+      const same=chosen.get(identity(item));
+      add.disabled=Boolean(same)||paper.ids.length>=limit;
+      add.textContent=!same?'加入':same.id===item.question_id?`已是第 ${same.number} 题`:`与第 ${same.number} 题相同`;
+    }
+    const fresh=addable();
+    const all=$('paper-add-all');
+    all.hidden=!search.value.trim()||fresh.length<2||fresh.length>limit;
+    all.disabled=fresh.length>limit-paper.ids.length;
+    all.textContent=all.disabled?`共 ${fresh.length} 题，超出剩余名额 ${limit-paper.ids.length} 题`:`加入全部 ${fresh.length} 题`;
+  }
+  function addable(){
+    const used=new Set(paper.ids.filter(id=>items.has(id)).map(id=>identity(items.get(id))));
+    return uniquePaperQuestions(found.items,identity).filter(item=>!used.has(identity(item)));
+  }
+
+  function paintResults(){
+    const query=search.value.trim(),section=$('paper-search-section').value,year=$('paper-search-year').value;
+    const active=Boolean(query||section||year);
+    const pool=allQuestions.filter(item=>(!section||inSection(item,section))&&(!year||String(item.year)===year));
+    found=active?findPaperQuestions(query,pool,inSection):{items:[],missing:[],exact:false};
+    picks.length=0;
+    results.replaceChildren(...found.items.slice(0,shownResults).map(item=>{
+      const node=make('li','paper-item');
+      const preview=previewControl(item.question_id,node);
+      const add=button('加入',`加入 ${item.question_id}`,()=>void include([item]));
+      add.className='secondary-button';
+      const actions=make('div','paper-item-actions');
+      actions.append(preview.control,add);
+      node.append(describe(item.question_id),actions);
+      picks.push({item,add});
+      return node;
+    }));
+    $('paper-results-count').textContent=!active?'':[`找到 ${found.items.length} 题`,
+      found.missing.length?`未找到：${found.missing.join('、')}`:''].filter(Boolean).join('；');
+    $('paper-more-results').hidden=found.items.length<=shownResults;
+    paintPicks();
+  }
+
+  async function include(chosen){
+    const room=limit-paper.ids.length;
+    if(!room){say(`一份试卷最多 ${limit} 题，请先移除一些题目。`);return false;}
+    return change(ids=>{
+      const used=new Set(ids.filter(id=>items.has(id)).map(id=>identity(items.get(id))));
+      const fresh=uniquePaperQuestions(chosen,identity).filter(item=>!used.has(identity(item)));
+      return fresh.length?[...ids,...fresh.map(item=>item.question_id)]:null;
+    },stored=>`已加入，试卷现有 ${stored.ids.length} 题。`);
+  }
+
+  $('paper-search-form').addEventListener('submit',async event=>{
+    event.preventDefault();
+    const fresh=addable();
+    if(!found.items.length)return;
+    if(!found.exact&&found.items.length>1){say('结果不止一题，请在下面逐题加入，或写出年份、考季、卷号和题号。');return;}
+    if(!fresh.length){say('这些题已经在试卷中。');return;}
+    const missing=found.missing.length?`未找到：${found.missing.join('、')}。`:'';
+    if(await include(fresh)){
+      search.value='';shownResults=pageSize;paintResults();
+      if(missing)say(`${$('paper-builder-status').textContent}${missing}`);
+    }
+    search.focus();
+  });
+  // A search field drops line breaks, which would join question numbers pasted from a column.
+  search.addEventListener('paste',event=>{
+    const text=event.clipboardData?.getData('text')||'';
+    if(!/[\r\n]/.test(text.trim()))return;
+    event.preventDefault();
+    search.setRangeText(text.trim().split(/\s*[\r\n]+\s*/).join(', '),search.selectionStart,search.selectionEnd,'end');
+    search.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  for(const id of ['paper-search','paper-search-section','paper-search-year'])$(id).addEventListener('input',()=>{
+    shownResults=pageSize;paintResults();
+  });
+  $('paper-more-results').addEventListener('click',()=>{shownResults+=pageSize;paintResults();});
+  $('paper-add-all').addEventListener('click',()=>void include(addable()));
+
+  const sorted=compare=>ids=>{
+    const place=new Map(ids.map((id,index)=>[id,index]));
+    const next=[...ids].sort((a,b)=>items.has(a)&&items.has(b)?compare(items.get(a),items.get(b)):place.get(a)-place.get(b));
+    return next.some((id,index)=>id!==ids[index])?next:null;
+  };
+  $('paper-by-topic').addEventListener('click',()=>void change(sorted((a,b)=>
+    String(sectionOf(a)).localeCompare(String(sectionOf(b)),undefined,{numeric:true})||byExamSource(a,b)),'已按考点排序。'));
+  $('paper-by-source').addEventListener('click',()=>void change(sorted(byExamSource),'已按年份和原题号排序。'));
+  $('paper-shuffle').addEventListener('click',()=>void change(shuffled,'已打乱顺序。'));
+  $('paper-undo').addEventListener('click',async()=>{
+    const previous=history.pop();
+    if(!previous)return;
+    if(await change(()=>previous,'已撤销上一步。'))history.pop();
+    $('paper-undo').disabled=!history.length;
+  });
+  $('paper-preview-all').addEventListener('click',async()=>{
+    const open=[...rows.values()].some(row=>!row.preview.isOpen());
+    // One request reads every missing question before the rows ask for theirs.
+    try{if(open)await loadQuestions(paper.ids.filter(id=>items.has(id)));}catch{}
+    for(const id of paper.ids)if(items.has(id))void rows.get(id)?.preview.toggle(open);
+    paintPaper();
+  });
+  $('paper-draft-minutes').addEventListener('change',event=>{
+    const minutes=event.target.valueAsNumber;
+    if(!Number.isInteger(minutes)||minutes<1||minutes>180){
+      event.target.value=paper.minutes;
+      say('限时须在 1–180 分钟内。');
+      return;
+    }
+    void edit(paper.id,()=>({minutes})).catch(error=>toast(error.message));
+  });
+
+  const chapters=new Map();
+  for(const [code,name] of sections){
+    const chapter=code.match(/^\d+(?=\.)/)?.[0];
+    if(!chapters.has(chapter)){
+      const group=document.createElement('optgroup');
+      group.label=chapter?[`第 ${chapter} 章`,chapterNames[chapter-1]].filter(Boolean).join(' · '):'其他考点';
+      if(chapter)group.append(new Option(`第 ${chapter} 章全部`,chapter));
+      chapters.set(chapter,group);
+      $('paper-search-section').append(group);
+    }
+    chapters.get(chapter).append(new Option([code,name].filter(Boolean).join(' '),code));
+  }
+  for(const year of [...new Set(allQuestions.map(item=>item.year))].sort((a,b)=>b-a))$('paper-search-year').append(new Option(`${year} 年`,year));
+
+  const latest=[...allQuestions].sort(byExamSource)[0];
+  const example=`${latest.year} ${latest.session_code} ${latest.component_code}`;
+  search.placeholder=`如 ${example} Q5`;
+  $('paper-search-help').textContent=`可一次写多题，如 ${example} Q1-5, Q8，也可粘贴一列完整题号。`;
+
+  return {render(session){
+    const opened=paper?.id!==session.id;
+    paper=session;
+    if(opened){
+      rows.clear();list.replaceChildren();
+      history=[];$('paper-undo').disabled=true;say('');
+      search.value=$('paper-search-section').value=$('paper-search-year').value='';
+      $('paper-picker').open=!session.ids.length;
+      paintResults();
+    }
+    paintPaper();
+    paintPicks();
+  }};
+}
+
 function createStudyController(chapterTitles){
   const cache=new Map();
   const pools=new Map();
@@ -1801,7 +2233,7 @@ function createStudyController(chapterTitles){
   const paperNumber=pageBank==='9708-a2'?3:['0625','0620'].includes(pageBank)?2:1;
   let activeLoad,shown=false,index=0,wrongOnly=false,changing=false,submitting=false,exporting=false,exportTimer;
   let reportQuestion=null,reportId=null;
-  let assembly,assemblyRequest;
+  let assembly,assemblyRequest,setupReady=false;
   const identity=question=>assembly?.duplicates[question.question_id]??question.question_id;
 
   async function loadQuestions(ids){
@@ -1831,10 +2263,28 @@ function createStudyController(chapterTitles){
     if(!pools.has(code))pools.set(code,[]);
     pools.get(code).push(item);
   }
+  const sectionNames=new Map([...pools.keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
+    .map(code=>[code,syllabusSections.get(code)||chapterTitles[code]||'']));
+  const suggestedMinutes=count=>Math.max(1,Math.ceil(count*fullPaperMinutes/fullPaperCount));
+  const builder=createPaperBuilder({sections:sectionNames,sectionOf,identity,loadQuestions,
+    edit:(id,update)=>progress.changeStudy(current=>{
+      if(current?.id!==id||current.stage!=='ready')return null;
+      const changes=update(current);
+      if(!changes)return null;
+      const study={...current,...changes};
+      // Keep the time in step with the number of questions until someone sets their own.
+      if(changes.ids&&current.minutes===suggestedMinutes(current.ids.length))study.minutes=suggestedMinutes(study.ids.length);
+      return {study};
+    }),
+  });
+  function readAssembly(){
+    if(assembly)return Promise.resolve(assembly);
+    assemblyRequest??=api('/api/paper-setup').then(setup=>assembly=setup).finally(()=>{assemblyRequest=null;});
+    return assemblyRequest;
+  }
   function renderPaperSections(){
     const groups=new Map();
-    const codes=[...pools.keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
-    for(const code of codes){
+    for(const [code,name] of sectionNames){
       const chapter=code.match(/^\d+(?=\.)/)?.[0];
       if(!groups.has(chapter)){
         const title=chapter?['第 '+chapter+' 章',chapterNames[chapter-1]].filter(Boolean).join(' · '):'其他考点';
@@ -1848,7 +2298,6 @@ function createStudyController(chapterTitles){
         }));
       }
       const [scope,quotas]=groups.get(chapter);
-      const name=syllabusSections.get(code)||chapterTitles[code]||'';
       const labelText=[code,name].filter(Boolean).join(' ');
       const range=document.createElement('label');
       const checkbox=document.createElement('input');
@@ -1875,21 +2324,22 @@ function createStudyController(chapterTitles){
 
   const instructions={random:'选择主考点所在小节，留空时从全库抽题。',
     custom:'给要练习的考纲小节填写题数，留空或填 0 则跳过。',
-    style:'按完整 AS 物理 Paper 1 的主考点分布和题序抽题。少于 40 题时按比例缩减。'};
+    style:'按完整 AS 物理 Paper 1 的主考点分布和题序抽题。少于 40 题时按比例缩减。',
+    manual:'从空白试卷开始，按题号、关键词或考点查找题目，逐题加入并排序。'};
   const paperMode=()=>paperForm.elements['paper-mode'].value;
   const requestedQuotas=()=>[...quotaInputs].map(([code,input])=>[code,input.value===''?0:input.valueAsNumber]);
   const quotaTotal=()=>requestedQuotas().reduce((sum,[,count])=>sum+(Number.isFinite(count)?count:0),0);
 
   function paperStatus(){
     const mode=paperMode();
-    if(!assembly)$('paper-available').textContent='';
+    if(!assembly||mode==='manual')$('paper-available').textContent='';
     else if(mode==='custom')$('paper-available').textContent=`已选 ${quotaTotal()} / 40 题`;
     else if(mode==='style')$('paper-available').textContent=`参考 ${assembly.templates.length} 套完整原卷`;
     else $('paper-available').textContent=`可抽 ${uniquePaperQuestions(scopedQuestions(),identity).length} 题`;
   }
 
   function suggestMinutes(count){
-    if(count>=1&&count<=40)$('paper-minutes').value=Math.ceil(count*fullPaperMinutes/fullPaperCount);
+    if(count>=1&&count<=40)$('paper-minutes').value=suggestedMinutes(count);
   }
 
   function updatePaperMode(){
@@ -1897,7 +2347,9 @@ function createStudyController(chapterTitles){
     $('paper-mode-help').textContent=instructions[mode];
     $('paper-scope').hidden=mode!=='random';
     $('paper-quotas').hidden=mode!=='custom';
-    $('paper-total-field').hidden=$('paper-count').disabled=mode==='custom';
+    $('paper-total-field').hidden=$('paper-count').disabled=mode==='custom'||mode==='manual';
+    $('paper-minutes-field').hidden=$('paper-minutes').disabled=mode==='manual';
+    $('generate-paper').textContent=mode==='manual'?'开始选题':'生成试卷';
     for(const input of quotaInputs.values())input.disabled=mode!=='custom';
     suggestMinutes(mode==='custom'?quotaTotal():$('paper-count').valueAsNumber);
     paperStatus();
@@ -1916,13 +2368,16 @@ function createStudyController(chapterTitles){
 
   async function openPaperSetup(){
     paperError.hidden=true;
+    const draft=progress.study?.stage==='ready'?progress.study.ids.length:0;
+    $('paper-replace-note').hidden=!draft;
+    $('paper-replace-note').textContent=`新试卷会替换已组好的 ${draft} 题试卷。如需保留，请先打开并另存 PDF。`;
     paperDialog.showModal();
-    if(assembly){paperStatus();return;}
+    if(setupReady){paperStatus();return;}
     $('paper-available').textContent='正在读取可抽题目…';
-    if(assemblyRequest)return;
     try{
-      assemblyRequest=api('/api/paper-setup');
-      assembly=await assemblyRequest;
+      await readAssembly();
+      if(setupReady)return;
+      setupReady=true;
       renderPaperSections();
       $('paper-style-option').hidden=!assembly.templates.length;
       if(assembly.templates.length)bindPaperTopicShares(paperDialog,assembly.templates);
@@ -1932,7 +2387,7 @@ function createStudyController(chapterTitles){
       $('paper-available').textContent='';
       paperError.textContent=error.message||'读取组卷范围失败，请关闭后重试。';
       paperError.hidden=false;
-    }finally{assemblyRequest=null;}
+    }
   }
 
   async function createSession(items,{mode,minutes=0,section=null,paperTemplate=null}){
@@ -1943,7 +2398,7 @@ function createStudyController(chapterTitles){
     }
     const generation=progress.generation;
     const ids=items.map(item=>item.question_id);
-    await loadQuestions(ids);
+    if(mode==='practice')await loadQuestions(ids);
     if(generation!==progress.generation)return;
     const session={id:crypto.randomUUID(),mode,minutes,section,ids,paperTemplate,
       stage:mode==='timed'?'ready':'active',answers:{},deadline:null};
@@ -1962,7 +2417,7 @@ function createStudyController(chapterTitles){
     index=0;wrongOnly=false;shown=true;
     $('study-title').textContent='正在读取试卷…';
     $('study-meta').textContent='';$('study-score').hidden=true;
-    $('study-active').hidden=true;$('study-ready').hidden=true;$('study-pdf-actions').hidden=true;
+    $('study-active').hidden=true;$('study-ready').hidden=true;$('paper-start').hidden=true;$('study-pdf-actions').hidden=true;
     $('study-view').hidden=false;$('workspace').hidden=true;$('learning-progress').hidden=true;
     await render();
     if(shown){
@@ -1982,7 +2437,7 @@ function createStudyController(chapterTitles){
   function sync(){
     const session=progress.study;
     $('resume-study').hidden=!session;
-    if(session)$('resume-study').textContent=session.stage==='submitted'?'查看上次测验':session.stage==='ready'?'打开已组试卷':'继续练习';
+    if(session)$('resume-study').textContent=session.stage==='submitted'?'查看上次测验':session.stage==='ready'?'编辑已组试卷':'继续练习';
     if(!session&&shown){
       if($('study-submit-dialog').open)$('study-submit-dialog').close();
       leaveStudy();
@@ -1997,23 +2452,25 @@ function createStudyController(chapterTitles){
   async function render(){
     const session=progress.study;
     if(!shown||!session)return;
-    await loadQuestions(session.ids);
+    const ready=session.stage==='ready';
+    // An unstarted paper is listed from the catalogue, so its questions load when previewed or printed.
+    await (ready?readAssembly():loadQuestions(session.ids));
     if(!shown||progress.study?.id!==session.id||progress.study.revision!==session.revision)return;
     const {mode,stage,section,ids,answers}=session;
     const review=stage==='submitted';
-    const ready=stage==='ready';
     const answered=Object.keys(answers).length;
     const timed=mode==='timed';
-    $('study-title').textContent=timed?`Paper ${paperNumber} 限时测验`:`${section} ${syllabusSections.get(section)}专项练习`;
+    $('study-title').textContent=ready?`编辑 Paper ${paperNumber} 试卷`:timed?`Paper ${paperNumber} 限时测验`:`${section} ${syllabusSections.get(section)}专项练习`;
     $('study-meta').textContent=`${session.paperTemplate?'真题风格 · ':''}${ids.length} 题 · ${timed?`${session.minutes} 分钟`:'即时反馈'}`;
-    $('study-ready').hidden=!ready;$('study-active').hidden=ready;
+    $('study-ready').hidden=$('paper-start').hidden=!ready;$('study-active').hidden=ready;
     $('study-pdf-actions').hidden=!timed||(!ready&&!review);
     $('study-score').hidden=!review;
     if(review){
       const correct=ids.filter(id=>answers[id]===cache.get(id).correct_option).length;
       $('study-score').textContent=`得分 ${correct} / ${ids.length} · 错 ${answered-correct} 题 · 未答 ${ids.length-answered} 题`;
     }
-    if(ready)return;
+    if(ready){builder.render(session);return;}
+    $('download-study-pdf').disabled=exporting;
     const positions=visibleIndices(session);
     if(!positions.includes(index))index=positions[0]??0;
     const question=currentQuestion();
@@ -2129,27 +2586,31 @@ function createStudyController(chapterTitles){
     if(exporting||!session||session.mode!=='timed'||session.stage==='active')return;
     exporting=true;
     const button=$('download-study-pdf');
-    const answerKey=$('include-answer-key').checked;
+    const contents=document.querySelector('[name="paper-output"]:checked').value;
+    const pageTitle=document.title;
     button.disabled=true;button.textContent='正在排版…';
     try{
       if(true){
         const questions=await loadQuestions(session.ids);
         const target=$('printed-paper');
-        buildPrintPaper(target,questions,session.minutes,answerKey);
+        buildPrintPaper(target,questions,session.minutes,contents);
         await Promise.all([...target.querySelectorAll('img')].map(async image=>{await image.offlineReady;await image.decode();}));
         document.body.classList.add('printing-paper');
+        // Browsers suggest the page title as the PDF file name.
+        document.title=`${questions[0].question_id.slice(0,4)}-Paper${paperNumber}-${dailyToday()}-${{paper:'试卷',both:'试卷和答案',answers:'答案'}[contents]}`;
         window.print();
         document.body.classList.remove('printing-paper');
         target.replaceChildren();
       }else{
-        const response=await postAction('/api/paper', {ids:session.ids,minutes:session.minutes,answerKey});
+        const response=await postAction('/api/paper', {ids:session.ids,minutes:session.minutes,contents});
         const name=asPage?'9702-AS-Paper1':'0625-Paper2';
-        downloadStudyFile(await response.blob(),name+(answerKey?'-with-answer-key.pdf':'.pdf'));
+        downloadStudyFile(await response.blob(),`${name}-${contents}.pdf`);
       }
     }catch(error){
       toast(error.message||'PDF 生成失败，请重试。');
     }finally{
-      exporting=false;button.disabled=false;
+      document.title=pageTitle;
+      exporting=false;button.disabled=!progress.study?.ids.length;
       button.textContent=true?'打印 / 另存 PDF':'导出 PDF';
     }
   }
@@ -2193,9 +2654,15 @@ function createStudyController(chapterTitles){
     if(!assembly||action.disabled)return;
     const mode=paperMode();
     const count=mode==='custom'?quotaTotal():$('paper-count').valueAsNumber;
-    const minutes=$('paper-minutes').valueAsNumber;
+    const minutes=mode==='manual'?suggestedMinutes(0):$('paper-minutes').valueAsNumber;
     action.disabled=true;
     try{
+      if(mode==='manual'){
+        await createSession([],{mode:'timed',minutes});
+        if(paperDialog.open)paperDialog.close();
+        if(progress.study?.stage==='ready')$('paper-search').focus();
+        return;
+      }
       if(!Number.isInteger(count)||count<1||count>40||!Number.isInteger(minutes)||minutes<1||minutes>180){
         throw new Error('试卷须有 1–40 道题，限时须在 1–180 分钟内。');
       }
@@ -2244,11 +2711,15 @@ function createStudyController(chapterTitles){
       .finally(()=>changing=false);
   });
   $('start-timed-study').addEventListener('click',async()=>{
-    const id=progress.study?.id;
+    const {id,ids}=progress.study;
+    const start=$('start-timed-study');
+    start.disabled=true;
     try{
-      await progress.changeStudy(current=>current?.id===id&&current.stage==='ready'
+      await loadQuestions(ids);
+      await progress.changeStudy(current=>current?.id===id&&current.stage==='ready'&&current.ids.length
         ?{study:{...current,stage:'active',deadline:Date.now()+current.minutes*60000}}:null);
     }catch(error){toast(error.message);}
+    finally{start.disabled=false;}
   });
   $('resume-study').addEventListener('click',()=>void enterStudy().catch(error=>toast(error.message)));
   $('leave-study').addEventListener('click',leaveStudy);
