@@ -21,6 +21,9 @@ main{max-width:1690px;margin:0 auto;padding:0 42px}.intro{display:flex;justify-c
 
 .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 .question-marks{font-size:11px;color:#75866b;line-height:1.7;margin-bottom:12px}
+.electronic-question math{font-size:1em;margin:0}
+.electronic-question :is(mi,mn,mtext){font-family:Arial,"Segoe UI",sans-serif}
+.electronic-question .math-variable{font-style:italic}
 .title-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 18px}
 .author-link{display:inline-block;font-size:12px;color:var(--green-dark);text-decoration:underline;text-underline-offset:3px}
 .author-links{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 13px}

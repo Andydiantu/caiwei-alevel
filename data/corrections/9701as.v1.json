@@ -1,0 +1,5 @@
+{
+"9701-2015-ON-12-Q09":{"dropFigures":[1],"cells":[["6.67 × 10",[{"text":"6.67 × "},{"math":{"tag":"msup","children":[{"tag":"mn","children":["10"]},{"tag":"mn","children":["−2"]}]}}]],["1.33 × 10",[{"text":"1.33 × "},{"math":{"tag":"msup","children":[{"tag":"mn","children":["10"]},{"tag":"mn","children":["−1"]}]}}]]]},
+"9701-2015-ON-12-Q12":{"cells":[["radius of the cation, M",[{"text":"radius of the cation, "},{"math":{"tag":"msup","children":[{"tag":"mi","children":["M"]},{"tag":"mtext","children":["2+"]}]}}]]],"paragraphs":[[["2+"],[]]]},
+"9701-2015-ON-12-Q13":{"dropFigures":[0],"cells":[["46.8 cm",[{"text":"46.8 "},{"math":{"tag":"msup","children":[{"tag":"mi","children":["cm"]},{"tag":"mn","children":["3"]}]}}]],["72.0 cm",[{"text":"72.0 "},{"math":{"tag":"msup","children":[{"tag":"mi","children":["cm"]},{"tag":"mn","children":["3"]}]}}]],["93.6 cm",[{"text":"93.6 "},{"math":{"tag":"msup","children":[{"tag":"mi","children":["cm"]},{"tag":"mn","children":["3"]}]}}]],["144 cm",[{"text":"144 "},{"math":{"tag":"msup","children":[{"tag":"mi","children":["cm"]},{"tag":"mn","children":["3"]}]}}]]]}
+}
