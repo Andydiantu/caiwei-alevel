@@ -2516,6 +2516,7 @@ function createStudyController(chapterTitles){
     result.textContent=reveal
       ? `${option?option===question.correct_option?'回答正确':'回答错误':'未作答'} · 标准答案 ${question.correct_option}`
       : option?`已选择 ${option}`:'';
+    void showExplanation($('study-explanation'),reveal?question:null,option,()=>openReport(question,'explanation'));
     const topics=$('study-topics');
     topics.replaceChildren();
     if(reveal&&option){
@@ -2615,10 +2616,10 @@ function createStudyController(chapterTitles){
     }
   }
 
-  function openReport(question){
+  function openReport(question,category='stem'){
     if(!question?.electronic_content)return;
     reportQuestion=question;reportId=crypto.randomUUID();
-    $('report-form').reset();$('report-submit').disabled=false;$('report-message').textContent='';
+    $('report-form').reset();$('report-category').value=category;$('report-submit').disabled=false;$('report-message').textContent='';
     $('report-source').textContent=examSource(question);
     $('report-dialog').showModal();
   }
@@ -2745,7 +2746,7 @@ function createStudyController(chapterTitles){
   setInterval(tick,1000);
   document.addEventListener('visibilitychange',tick);
   sync();
-  return {sync};
+  return {sync,openReport};
 }
 
 const $ = id => document.getElementById(id);
@@ -3314,6 +3315,72 @@ function loadCorrections() {
       return {};
     });
   return correctionRequest;
+}
+
+// 选项解析按章节存放在 data/explanations，学生看到答案后才读取。
+// chapters.index.json 列出已有解析的章节；改动某章解析时，把它的版本号加一。
+let explanationIndex = null;
+const explanationRequests = new Map();
+
+async function readExplanationFile(path, options) {
+  const response = await fetch(new URL(`./data/explanations/${path}`, document.baseURI), options);
+  if (!response.ok) throw new Error('解析暂时无法读取。');
+  return response.json();
+}
+
+async function loadExplanation(question) {
+  const code = question.chapter_code;
+  try {
+    explanationIndex ??= readExplanationFile('chapters.index.json', {cache: 'no-cache'});
+    const version = (await explanationIndex)[pageBank]?.[code];
+    if (!version) return null;
+    if (!explanationRequests.has(code)) {
+      explanationRequests.set(code, readExplanationFile(`${pageBank.replace('-', '')}.${code}.json?v=${version}`));
+    }
+    const note = (await explanationRequests.get(code)).questions[question.question_id];
+    // 官方答案更正后，旧解析可能与它矛盾，这时不显示。
+    return note?.answer === question.correct_option ? note.options : null;
+  } catch {
+    explanationIndex = null;
+    explanationRequests.delete(code);
+    return null;
+  }
+}
+
+// 异步读取期间可能已换题，所以只有最后一次请求才能写入。
+async function showExplanation(target, question = null, choice = null, onReport = null) {
+  const request = target.explanationRequest = Symbol();
+  target.hidden = true;
+  target.replaceChildren();
+  const options = question && await loadExplanation(question);
+  if (!options || target.explanationRequest !== request) return;
+  const make = (tag, text, className = '') => {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    element.className = className;
+    return element;
+  };
+  const list = make('ol', '', 'option-notes');
+  for (const [label, text] of Object.entries(options)) {
+    const correct = label === question.correct_option;
+    const chosen = label === choice;
+    const item = make('li', '');
+    item.classList.toggle('is-correct', correct);
+    item.classList.toggle('is-incorrect', chosen && !correct);
+    const body = make('div', '');
+    const mark = [correct && '正确答案', chosen && '你的选择'].filter(Boolean).join(' · ');
+    if (mark) body.append(make('span', mark, 'option-note-mark'));
+    body.append(make('p', text));
+    item.append(make('b', label), body);
+    list.append(item);
+  }
+  const origin = make('p', '由 AI 编写，可能有误。', 'option-notes-origin');
+  const report = make('button', '报告解析错误', 'text-button');
+  report.type = 'button';
+  report.addEventListener('click', onReport);
+  origin.append(report);
+  target.append(make('h3', '选项解析'), list, origin);
+  target.hidden = false;
 }
 
 const mathPlaceholder = '\uFFFC';
@@ -4183,6 +4250,7 @@ function resetPractice(){
   state.answer=false;state.choice=null;
   $('answer-result').hidden=true;
   $('answer-letter').textContent='';$('answer-syllabus').textContent='';$('answer-source').textContent='';
+  void showExplanation($('answer-explanation'));
   $('practice-feedback').textContent='';$('practice-feedback').hidden=true;
   const ready=canPractice()||(state.detail?.project_review===true&&/^[ABCD]$/.test(state.detail.correct_option));
   $('reveal-answer').disabled=!ready;$('reveal-answer').hidden=!ready;$('answer-panel').hidden=!ready;
@@ -4227,6 +4295,7 @@ function showAnswer(){
   $('answer-syllabus').textContent=d.project_review?'（考纲对应：待复核）':
     state.choice!==null&&primary?`（考纲对应：${primary.reference_code}）`:'';
   $('answer-source').textContent=examSource(d);
+  void showExplanation($('answer-explanation'),d,state.choice,()=>studyController.openReport(d,'explanation'));
 }
 
 for(const view of practiceViews)$(view+'-tab').addEventListener('click',()=>showView(view));

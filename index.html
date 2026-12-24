@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="采薇alevel课堂。按考纲练习 Cambridge IGCSE 与 A Level 物理、化学、经济和数学。">
   <title>采薇alevel课堂</title>
-  <link rel="stylesheet" href="./style.css?v=c6cd6263dbc25c37-1">
+  <link rel="stylesheet" href="./style.css?v=c6cd6263dbc25c37-2">
   
 
 
@@ -401,6 +401,7 @@
         <div id="study-question-tools" class="scratch-tools" hidden></div>
         <article id="study-question" class="electronic-question" lang="en"></article>
         <div class="study-feedback" id="study-feedback" aria-live="polite" hidden></div>
+        <section class="answer-explanation" id="study-explanation" aria-label="选项解析" hidden></section>
         <div class="study-topics" id="study-topics" aria-live="polite"></div>
         <nav class="practice-nav study-nav" aria-label="测验作答">
           <button type="button" class="secondary-button" id="study-prev">上一题</button>
@@ -467,6 +468,7 @@
                 <div class="answer-letter" id="answer-letter"></div>
                 <div class="answer-syllabus" id="answer-syllabus"></div>
                 <div class="answer-source" id="answer-source"></div>
+                <section class="answer-explanation" id="answer-explanation" aria-label="选项解析" hidden></section>
                 <div class="answer-actions"><button class="text-button" id="view-ms">查看评分标准原页 →</button><button class="text-button" id="hide-answer">收起答案</button></div>
               </div>
             </section>
@@ -657,7 +659,7 @@
     <form id="report-form">
       <h2 id="report-title">反馈题目问题</h2>
       <p id="report-source"></p>
-      <label>问题类型 <select id="report-category"><option value="stem">题面或选项</option><option value="figure">图表或公式</option><option value="answer">官方答案</option><option value="syllabus">考纲归类</option><option value="other">其他</option></select></label>
+      <label>问题类型 <select id="report-category"><option value="stem">题面或选项</option><option value="figure">图表或公式</option><option value="answer">官方答案</option><option value="explanation">选项解析</option><option value="syllabus">考纲归类</option><option value="other">其他</option></select></label>
       <label>具体问题 <textarea id="report-note" required maxlength="600" rows="4" placeholder="例如，B 选项的单位应为 m/s²"></textarea></label>
       <p id="report-message" aria-live="polite"></p>
       <div class="study-dialog-actions"><button type="button" class="secondary-button" data-close="report-dialog">关闭</button><button id="report-submit" class="primary-button">保存报错</button></div>
