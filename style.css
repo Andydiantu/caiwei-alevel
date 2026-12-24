@@ -760,3 +760,381 @@ button.daily-day{border-color:var(--line);background:#fafaf7}
 #test-mode-error {
   color: #9a3428;
 }
+
+/* Home page. home.js adds the "practice" class when the address names a question bank. */
+html.practice #home,
+html:not(.practice) main > :is(.intro, #igcse-bank, #as-bank) {
+  display: none;
+}
+
+.home h1,
+.home h2,
+.home h3 {
+  margin: 0;
+  font-family: var(--serif);
+  color: var(--green-dark);
+}
+
+.home h2 {
+  font-size: 27px;
+  font-weight: 600;
+}
+
+.home-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 24px;
+  max-width: 1240px;
+  margin: 0 auto;
+}
+
+.home-lead {
+  align-self: center;
+  padding: 56px 0 72px;
+}
+
+.home h1 {
+  font-size: clamp(42px, 6.1vw, 84px);
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+}
+
+.home h1 span {
+  font-size: .72em;
+  font-weight: 400;
+  font-style: italic;
+  color: var(--green);
+}
+
+.home-lead > p {
+  max-width: 33em;
+  margin: 24px 0 30px;
+  font-size: 17px;
+  line-height: 1.85;
+  text-wrap: pretty;
+}
+
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 26px;
+}
+
+.home-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 22px;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.home-actions a[hidden] {
+  display: none;
+}
+
+.home-actions #home-continue:not([hidden]) + .primary-button {
+  color: var(--green-dark);
+  background: #f3f7f0;
+  border-color: #cbd9c7;
+}
+
+.home-plate {
+  position: relative;
+  align-self: end;
+  margin: 0;
+}
+
+.home-sprig {
+  display: block;
+  width: min(100%, 520px);
+  margin: 14px auto -34px;
+  overflow: visible;
+}
+
+.home-plate figcaption {
+  position: absolute;
+  top: 66px;
+  right: 0;
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 13px;
+  font-family: var(--serif);
+  font-size: 20px;
+  line-height: 1.5;
+  color: var(--green-dark);
+}
+
+.home-plate cite {
+  align-self: end;
+  font-size: 13px;
+  font-style: normal;
+  line-height: 1.35;
+  color: #6f5a2c;
+}
+
+/* One character to a line. Some fallback fonts overlap characters in vertical writing mode. */
+.home-plate figcaption > * {
+  width: 1em;
+  word-break: break-all;
+}
+
+.home-sprig .vs,
+.home-sprig .vl,
+.home-sprig .vt {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+
+.home-sprig .vs { stroke-width: 3; }
+.home-sprig .vt { stroke-width: 1.1; }
+.home-sprig use { fill: #dbe8dc; stroke: var(--green); }
+.home-sprig use[href="#floret"] { fill: #d9b26a; stroke: #8a6a30; stroke-width: .8; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-sprig path[pathLength] {
+    animation: home-draw 1.3s cubic-bezier(.4, 0, .3, 1) backwards;
+    animation-delay: calc(var(--i, -1) * .13s + .25s);
+  }
+
+  .home-sprig .vt { animation-delay: calc(var(--i) * .13s + 1s); }
+
+  .home-sprig g > use {
+    animation: home-open .5s ease-out backwards;
+    animation-delay: calc(var(--i) * .13s + .75s);
+  }
+
+  @keyframes home-draw { from { stroke-dashoffset: 1; } }
+  @keyframes home-open { from { opacity: 0; } }
+}
+
+.home-banks {
+  position: relative;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 34px 40px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  scroll-margin-top: 16px;
+}
+
+.home-subject {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 20px;
+  padding: 26px 0;
+  border-top: 1px solid var(--line);
+}
+
+.home-banks h2 + .home-subject {
+  margin-top: 20px;
+}
+
+.home-subject h3 {
+  font-size: 25px;
+  font-weight: 600;
+}
+
+.home-subject h3 span {
+  display: block;
+  margin-top: 5px;
+  font-size: 14px;
+  font-style: italic;
+  font-weight: 400;
+  color: #5b6d66;
+}
+
+.home-levels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px 26px;
+}
+
+.home-levels-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.home-level h4 {
+  margin: 5px 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.home-level h4 span {
+  margin-inline-start: 5px;
+  font-weight: 400;
+  color: #5b6d66;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-level ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-level a,
+.home-soon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 9px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.home-level a {
+  text-decoration: none;
+  transition: border-color .15s, background-color .15s;
+}
+
+.home-level b { font-weight: 650; }
+.home-level small { margin-inline-start: auto; font-size: 13px; color: #50655c; }
+
+.home-level .home-choice-bank {
+  border-color: #c5d8ca;
+  background: var(--green-wash);
+  color: var(--green-dark);
+}
+
+.home-level a:hover,
+.home-level a:focus-visible {
+  border-color: var(--green);
+  background: #dfece3;
+}
+
+.home-soon {
+  border-style: dashed;
+  color: #5d6a6f;
+}
+
+.home-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr);
+  gap: 28px 40px;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 82px 0 88px;
+}
+
+.home-tools h2 {
+  max-width: 7em;
+  line-height: 1.4;
+}
+
+.home-tools dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 30px 44px;
+  margin: 0;
+}
+
+.home-tools dt {
+  margin-bottom: 6px;
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--green-dark);
+}
+
+.home-tools dd {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.8;
+  text-wrap: pretty;
+}
+
+/* The shadow carries the band's colour to both edges of the window. */
+.home-labs {
+  padding: 58px 0 66px;
+  background: var(--green-dark);
+  box-shadow: 0 0 0 100vmax var(--green-dark);
+  clip-path: inset(0 -100vmax);
+}
+
+.home-labs h2,
+.home-labs ul {
+  max-width: 1240px;
+  margin-inline: auto;
+}
+
+.home .home-labs h2 {
+  color: #f6f5f1;
+}
+
+.home-labs ul {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 30px;
+  margin-block: 28px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-labs a {
+  display: block;
+  color: #f6f5f1;
+  text-decoration: none;
+}
+
+.home-labs svg {
+  display: block;
+  width: 100%;
+  margin-bottom: 14px;
+  border: 1px solid #ffffff2e;
+  border-radius: 6px;
+  background: #123c36;
+  fill: none;
+  stroke: #a9cdb8;
+  stroke-width: 1.2;
+  transition: border-color .15s;
+}
+
+.home-labs .home-lab-line { stroke: #e3c98e; stroke-width: 1.7; }
+.home-labs .home-lab-mark { fill: #e3c98e; stroke: none; }
+.home-labs a:hover svg { border-color: #e3c98e; }
+.home-labs strong { display: block; margin-bottom: 4px; font-size: 17px; }
+.home-labs a:hover strong { text-decoration: underline; text-underline-offset: 4px; }
+.home-labs a > span { font-size: 14px; line-height: 1.7; color: #d3e0d6; }
+.home-labs a:focus-visible { outline: 2px solid #e3c98e; }
+
+html:not(.practice) .classroom-acknowledgements { border-top: 0; }
+
+@media (max-width: 1080px) {
+  .home-levels-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-labs ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-subject { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .home-subject h3 span { display: inline; margin-inline-start: 10px; }
+}
+
+@media (max-width: 760px) {
+  .home-hero { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .home-lead { padding: 34px 0 0; }
+  .home h1 { font-size: min(12.4vw, 62px); }
+  .home-lead > p { margin: 16px 0 22px; font-size: 16px; }
+  .home-sprig { width: 76%; margin: 6px 0 -22px; }
+  .home-plate figcaption { top: 26px; font-size: 18px; }
+  .home-banks { padding: 24px 16px 6px; }
+  .home-levels { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .home-tools { grid-template-columns: minmax(0, 1fr); padding: 52px 0 56px; }
+  .home-tools h2 { max-width: none; }
+}
+
+@media (max-width: 520px) {
+  .home-tools dl,
+  .home-labs ul { grid-template-columns: minmax(0, 1fr); }
+  .home-labs ul { gap: 26px; }
+}
