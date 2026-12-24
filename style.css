@@ -14,7 +14,7 @@ main{max-width:1690px;margin:0 auto;padding:0 42px}.intro{display:flex;justify-c
 .electronic-question{background:#fff;padding:32px 30px 40px;min-height:100%;font-family:Arial,"Segoe UI",sans-serif;font-size:18px;line-height:1.8;color:#242d2a;border:1px solid #dfe5d9;border-radius:3px;overflow-wrap:break-word;user-select:text}
 .electronic-kicker{font-family:"Segoe UI",sans-serif;font-size:10px;letter-spacing:1.7px;color:#7f8c80;border-bottom:1px solid #e8ece4;padding-bottom:15px;margin-bottom:24px}
 .reader.is-electronic{height:auto;min-height:650px;overflow:visible}.reader.is-electronic .electronic-question{min-height:600px}
-.electronic-question p{margin:0 0 20px}.electronic-question ul{padding-left:25px;margin:0 0 24px}.electronic-question li{padding-left:6px;margin-bottom:14px}.electronic-choices{padding-left:29px;margin:27px 0 0}.electronic-choices li{padding-left:12px;margin-bottom:18px}.electronic-choices li::marker{font-size:.92em;font-weight:700}.electronic-question math{font-family:"Cambria Math","STIX Two Math",math;font-size:1.1em;margin:0 .08em;white-space:nowrap}.electronic-question figure{margin:24px 0 30px}.electronic-question figure img{display:block;width:100%;max-width:560px;height:auto;margin:0 auto}.electronic-question figcaption{font:10px/1.8 "Segoe UI",sans-serif;color:#97a190;text-align:center;margin-top:7px}
+.electronic-question p{margin:0 0 20px}.electronic-question ul{padding-left:25px;margin:0 0 24px}.electronic-question li{padding-left:6px;margin-bottom:14px}.electronic-choices{padding-left:29px;margin:27px 0 0}.electronic-choices li{padding-left:12px;margin-bottom:18px}.electronic-choices li::marker{font-size:.92em;font-weight:700}.electronic-question math{font-family:"Cambria Math","STIX Two Math",math;font-size:1.1em;margin:0 .08em;white-space:nowrap}.electronic-question figure{margin:24px 0 30px}.electronic-question figure img{display:block;width:100%;height:auto}.electronic-question figcaption{font:10px/1.8 "Segoe UI",sans-serif;color:#97a190;text-align:center;margin-top:7px}
 .table-scroll{max-width:100%;overflow-x:auto;scrollbar-width:thin;margin:24px 0 30px}.question-table{border-collapse:collapse;width:100%;font-size:.83em;line-height:1.5;min-width:280px}.question-table th,.question-table td{border:1px solid #aab6aa;padding:12px 10px;text-align:center;vertical-align:middle;font-weight:400}.question-table thead th{background:#f8faf6;font-size:.88em}.question-table tbody th{font-weight:700;width:32px}.question-table math{font-size:1.18em}.document-tabs{gap:20px;overflow-x:auto}.reader-toolbar{flex-wrap:wrap}
 @media(max-width:760px){.electronic-question{padding:24px 17px 30px;font-size:17px}.question-table th,.question-table td{padding:10px 8px}.document-tabs{gap:18px}.electronic-question figure{margin-left:-8px;margin-right:-8px}.reader-toolbar>span{font-size:9px}}
 @media(max-width:760px){.reader.is-electronic{min-height:350px}.reader.is-electronic .electronic-question{min-height:320px}}
@@ -38,7 +38,7 @@ main{max-width:1690px;margin:0 auto;padding:0 42px}.intro{display:flex;justify-c
 .electronic-choices li{padding:0;margin:0 0 8px}
 .electronic-question .illustrated-choice{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:10px}
 .electronic-question .illustrated-choice figure{margin:0 0 14px}
-.electronic-question .illustrated-choice img{width:auto;max-width:100%;max-height:190px}
+.electronic-question .illustrated-choice .figure-canvas{margin-inline:0}
 .electronic-question .illustrated-choice figcaption{display:none}
 .choice-button{color:inherit;font:inherit;line-height:inherit;background:#fafbf8;border:1px solid #d6dfd1;border-radius:6px}
 .choice-button:disabled{opacity:1;cursor:default}
@@ -54,11 +54,10 @@ main{max-width:1690px;margin:0 auto;padding:0 42px}.intro{display:flex;justify-c
 .choice-button.is-selected,.choice-row.is-selected .choice-button{box-shadow:inset 0 0 0 1px currentColor}
 .choice-row.is-correct .choice-button,.choice-row.is-incorrect .choice-button{color:inherit;background:transparent;border-color:currentColor}
 .figure-viewport{overflow-x:auto;padding:12px;scrollbar-width:thin}
-.figure-canvas{position:relative;width:100%;max-width:560px;min-width:var(--figure-min-width, 0px);margin-inline:auto}
-.electronic-question .figure-viewport img{max-width:none}
-.figure-swipe{display:none}.figure-swipe.always{display:inline}
-@media(max-width:760px){.figure-swipe{display:inline}}
-.figure-canvas .figure-choice{display:grid;place-items:center;position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;padding:0;border-radius:5px;border-color:#527d64;background:#f0f7ed24;color:transparent}
+/* At 100% zoom one printed point is 4/3px, so figures appear at the size of the original paper. */
+.electronic-question{--figure-point:.0741em}
+.figure-canvas{--figure-width:calc(var(--figure-points,360)*var(--figure-point));position:relative;width:min(100%,var(--figure-width));min-width:min(var(--figure-min-width,0px),max(var(--figure-width),min(var(--figure-width)*1.2,680px)));margin-inline:auto}
+.figure-canvas .figure-choice{display:grid;place-items:center;position:absolute;transform:translate(-50%,-50%);width:min(24px,var(--figure-choice-size,24px));aspect-ratio:1;min-height:0;overflow:hidden;font-size:12px;line-height:1;padding:0;border-radius:5px;border-color:#527d64;background:#f0f7ed24;color:transparent}
 .figure-canvas .figure-choice:hover:not(:disabled){background:#75b18238;border-color:#225336}
 .figure-canvas .figure-choice.is-correct{background:#68b26e44;border:2px solid #327143}
 .figure-canvas .figure-choice.is-incorrect{background:#d7766944;border:2px solid #b34e44}
@@ -287,11 +286,9 @@ button.daily-day{border-color:var(--line);background:#fafaf7}
   .paper-document .printed-question { border: 0; border-bottom: 1px solid #cbd4ce; border-radius: 0; padding: 0 0 3mm; margin: 0 0 4mm; min-height: unset; break-inside: avoid; font: inherit; }
   .printed-question h2 { font-size: 12pt; margin: 0 0 2mm; break-after: avoid; }
   .printed-question p { margin: 1.5mm 0; }
-  .printed-question .figure-canvas { width: auto; max-width: none; margin: 0; }
+  .paper-document .printed-question { --figure-point: 1pt; }
   .printed-question figure { margin: 2mm 0; break-inside: avoid; }
-  .printed-question figure img { display: block; max-width: 100%; max-height: 91mm; width: auto; height: auto; margin: 0 auto; }
-  .printed-source-layout figure img { width: 100%; max-height: 235mm; object-fit: contain; }
-  .printed-source-layout:first-of-type figure img { max-height: 195mm; }
+  .printed-question figure img { max-height: 235mm; object-fit: contain; }
   .printed-question figcaption { display: none; }
   .paper-document .printed-question .table-scroll { margin: 2mm 0; overflow: visible; }
   .paper-document .question-table { border-collapse: collapse; width: 100%; min-width: 0; }
